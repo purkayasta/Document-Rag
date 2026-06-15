@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KT — Context Window Handling</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --bg-soft: #060a06;
+      --bg-code: #0a110a;
+      --green: #00ff41;
+      --green-dim: #2fae5a;
+      --green-bright: #66ff8c;
+      --green-line: #103a1d;
+      --amber: #ffd166;
+      --red: #ff5c5c;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--green);
+      font-family: monospace;
+      font-size: 15px;
+      line-height: 1.7;
+      letter-spacing: 0.2px;
+    }
+
+    .wrap {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 48px 24px 96px;
+    }
+
+    header.banner {
+      border: 1px solid var(--green-line);
+      background: var(--bg-soft);
+      padding: 20px 24px;
+      margin-bottom: 40px;
+    }
+
+    header.banner .prompt {
+      color: var(--green-dim);
+    }
+
+    header.banner h1 {
+      margin: 6px 0 4px;
+      font-size: 26px;
+      color: var(--green-bright);
+      letter-spacing: 1px;
+    }
+
+    header.banner p {
+      margin: 0;
+      color: var(--green-dim);
+    }
+
+    h2 {
+      color: var(--green-bright);
+      font-size: 20px;
+      margin: 44px 0 14px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--green-line);
+    }
+
+    h3 {
+      color: var(--green-bright);
+      font-size: 16px;
+      margin: 28px 0 8px;
+    }
+
+    p {
+      margin: 10px 0;
+    }
+
+    a {
+      color: var(--green-bright);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    a:hover {
+      background: var(--green-line);
+    }
+
+    strong {
+      color: var(--green-bright);
+    }
+
+    em {
+      color: var(--green-dim);
+      font-style: normal;
+    }
+
+    code {
+      background: var(--bg-code);
+      border: 1px solid var(--green-line);
+      padding: 1px 6px;
+      color: var(--green-bright);
+      font-size: 0.92em;
+    }
+
+    pre {
+      background: var(--bg-code);
+      border: 1px solid var(--green-line);
+      padding: 16px 18px;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
+
+    pre code {
+      border: none;
+      padding: 0;
+      background: none;
+      color: var(--green);
+    }
+
+    ul,
+    ol {
+      padding-left: 22px;
+    }
+
+    li {
+      margin: 5px 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 0.9em;
+    }
+
+    th,
+    td {
+      border: 1px solid var(--green-line);
+      padding: 8px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--green-bright);
+      background: var(--bg-soft);
+    }
+
+    .card {
+      border: 1px solid var(--green-line);
+      background: var(--bg-soft);
+      padding: 4px 22px 18px;
+      margin: 22px 0;
+    }
+
+    .kv {
+      color: var(--green-dim);
+    }
+
+    .kv b {
+      color: var(--green-bright);
+    }
+
+    .note {
+      border-left: 3px solid var(--amber);
+      background: #0e0c05;
+      color: var(--amber);
+      padding: 10px 16px;
+      margin: 16px 0;
+    }
+
+    .note b {
+      color: var(--amber);
+    }
+
+    .danger {
+      border-left: 3px solid var(--red);
+      background: #120606;
+      color: var(--red);
+      padding: 10px 16px;
+      margin: 16px 0;
+    }
+
+    .danger b {
+      color: var(--red);
+    }
+
+    hr {
+      border: none;
+      border-top: 1px solid var(--green-line);
+      margin: 40px 0;
+    }
+
+    footer {
+      color: var(--green-dim);
+      font-size: 0.85em;
+      margin-top: 48px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+
+    <header class="banner">
+      <div class="prompt">user@document-rag:~/KT$ cat context-window</div>
+      <h1>Context Window Handling</h1>
+      <p>What happens when a conversation grows past the model's window — and what to do about it.</p>
+    </header>
+
+    <h2>0 · TL;DR</h2>
+    <ul>
+      <li>An LLM can only "see" a fixed number of tokens at once — its <strong>context window</strong>.</li>
+      <li>In our RAG prompt we stack: <code>system rules</code> + <code>document chunks</code> +
+        <code>chat history</code> + <code>current question</code>, then expect an <code>answer</code>. All of that must
+        fit.</li>
+      <li><strong>The trap:</strong> Ollama doesn't use the model's full window by default — it uses
+        <code>num_ctx</code> (small unless set). Overflow is <strong>silently truncated from the front</strong>, which
+        deletes our rules + document context first → ungrounded answers / hallucination, <em>with no error</em>.</li>
+      <li><strong>The fix:</strong> (1) set <code>num_ctx</code> explicitly, (2) <strong>budget-trim history
+          newest-first</strong> so we never send an over-budget prompt, (3) optionally summarize old turns. Always
+        protect system + chunks + current question.</li>
+    </ul>
+
+    <h2>1 · What the context window actually is</h2>
+    <p>
+      Models read text as <strong>tokens</strong> (≈ <em>4 characters per token</em> in English). The context
+      window is the maximum number of tokens the model can attend to in a single call —
+      <em>prompt tokens + generated tokens combined</em>.
+    </p>
+    <p>Two numbers matter, and they are <strong>not</strong> the same:</p>
+    <table>
+      <tr>
+        <th>Number</th>
+        <th>Meaning</th>
+        <th>For phi4-mini</th>
+      </tr>
+      <tr>
+        <td><b>Model max</b></td>
+        <td>the largest window the model was trained to support</td>
+        <td>128K tokens</td>
+      </tr>
+      <tr>
+        <td><b><code>num_ctx</code></b></td>
+        <td>the window <em>Ollama actually allocates</em> for a request</td>
+        <td>defaults small (≈ 2K–4K) unless you set it</td>
+      </tr>
+    </table>
+    <div class="note">
+      <b>This is the single most common RAG-on-Ollama mistake:</b> assuming you get 128K because the model
+      "supports" it. You get <code>num_ctx</code>. If you never set it, your real window is tiny.
+    </div>
+
+    <h2>2 · The failure mode — silent front-truncation</h2>
+    <p>Our prompt is assembled in this order (Phase 3 <code>PromptBuilder</code>):</p>
+    <pre><code>[system]  strict rules + citation policy        ← oldest
+[system]  retrieved document chunks (the grounding)
+[user/assistant] conversation history (oldest → newest)
+[user]    the current question                  ← newest</code></pre>
+    <p>
+      When the assembled prompt exceeds <code>num_ctx</code>, llama.cpp (under Ollama) keeps the newest
+      tokens and <strong>discards the oldest</strong> to make room. The oldest tokens are our
+      <em>system rules</em> and <em>document chunks</em>.
+    </p>
+    <div class="danger">
+      <b>Why this is dangerous:</b> the model silently loses the "answer ONLY from the documents, cite sources,
+      say 'not available' if unknown" rules <em>and</em> the actual evidence — but still receives the question.
+      Result: a confident, ungrounded, uncited answer (hallucination) that <b>looks</b> successful. No
+      exception, no warning. The whole anti-hallucination design is defeated by truncation.
+    </div>
+    <p>
+      The lesson: <strong>don't let Ollama decide what to cut.</strong> Either guarantee the prompt fits
+      (raise <code>num_ctx</code>) or trim it ourselves so the parts that must survive always do.
+    </p>
+
+    <h2>3 · What should be done</h2>
+
+    <div class="card">
+      <h3>3.1 — Set <code>num_ctx</code> explicitly &nbsp;<span class="kv">(must do)</span></h3>
+      <p class="kv"><b>What:</b> pass an explicit <code>num_ctx</code> to Ollama sized to our real prompt budget (e.g.
+        8192).</p>
+      <p class="kv"><b>Why:</b> the default is too small for RAG; one big retrieved chunk set already blows past 2–4K.
+        Setting it makes the window predictable.</p>
+      <p class="kv"><b>Not "just set 128K":</b> the KV cache grows <em>linearly</em> with <code>num_ctx</code>, so a
+        huge window wastes VRAM and slows prefill. Size it to <em>your budget + headroom</em>, no more (see §5).</p>
+    </div>
+
+    <div class="card">
+      <h3>3.2 — Budget-trim conversation history (newest-first) &nbsp;<span class="kv">(must do)</span></h3>
+      <p class="kv"><b>What:</b> instead of a fixed "last 10 messages," compute a token budget and fill history from
+        newest backward until the budget runs out. Drop the oldest turns that don't fit.</p>
+      <p class="kv"><b>Why:</b> "last 10" ignores message <em>size</em> — ten long turns can overflow while twenty short
+        ones fit. Budgeting is deterministic and provider-independent.</p>
+      <p class="kv"><b>Invariant — never trim these:</b> the <code>system</code> rules, the retrieved
+        <code>chunks</code>, and the <code>current question</code>. Only the oldest history turns are eligible for
+        dropping.</p>
+    </div>
+
+    <div class="card">
+      <h3>3.3 — Reserve room for the answer &nbsp;<span class="kv">(must do)</span></h3>
+      <p class="kv"><b>What:</b> the window holds prompt <em>and</em> output. Reserve <code>ReservedAnswerTokens</code>
+        (e.g. 1024) so the model has space to actually respond.</p>
+      <p class="kv"><b>Why:</b> if the prompt fills the entire window, generation is cut off mid-sentence (or never
+        starts).</p>
+    </div>
+
+    <div class="card">
+      <h3>3.4 — Summarize older turns &nbsp;<span class="kv">(optional, later)</span></h3>
+      <p class="kv"><b>What:</b> when history would be trimmed, fold the dropped turns into a rolling one-paragraph
+        summary kept at the top of history.</p>
+      <p class="kv"><b>Why:</b> preserves long-conversation memory without keeping every token. Adds an extra LLM call
+        and complexity — skip for the MVP, revisit if conversations get long.</p>
+    </div>
+
+    <h2>4 · The token budget — formula &amp; worked example</h2>
+    <pre><code>promptBudget   = num_ctx - ReservedAnswerTokens
+fixedCost      = tokens(systemRules) + tokens(contextChunks) + tokens(currentQuestion)
+historyBudget  = promptBudget - fixedCost
+// fill history newest → oldest while it fits in historyBudget; drop the rest
+// token estimate (English): tokens ≈ characters / 4</code></pre>
+
+    <p><b>Example</b> at <code>num_ctx = 8192</code>, <code>TopK = 5</code>, <code>ReservedAnswerTokens = 1024</code>:
+    </p>
+    <table>
+      <tr>
+        <th>Part</th>
+        <th>~Tokens</th>
+      </tr>
+      <tr>
+        <td>System rules + dynamic framing</td>
+        <td>~300</td>
+      </tr>
+      <tr>
+        <td>5 chunks × ~500 + formatting</td>
+        <td>~2,700</td>
+      </tr>
+      <tr>
+        <td>Current question</td>
+        <td>~60</td>
+      </tr>
+      <tr>
+        <td>Reserved for the answer</td>
+        <td>1,024</td>
+      </tr>
+      <tr>
+        <td><b>Remaining for history</b></td>
+        <td><b>≈ 4,100</b></td>
+      </tr>
+    </table>
+    <p class="kv">→ Plenty for a normal chat. But if a user pastes a 3,000-token message, history budgeting (not a fixed
+      count) is what keeps the prompt legal.</p>
+
+    <h2>5 · Recommendations for different systems</h2>
+    <p>
+      Pick <code>num_ctx</code> to comfortably hold <em>system + chunks + history + reserved answer</em>, then
+      stop — bigger costs VRAM (KV cache scales linearly with <code>num_ctx</code>) and prefill latency.
+      Sensible starting points:
+    </p>
+
+    <table>
+      <tr>
+        <th>System / tier</th>
+        <th>Model (example)</th>
+        <th><code>num_ctx</code></th>
+        <th><code>TopK</code></th>
+        <th>Reserved answer</th>
+        <th>Max history tokens</th>
+        <th>Notes</th>
+      </tr>
+      <tr>
+        <td><b>4 GB GPU</b> (this project's default)</td>
+        <td>phi4-mini Q4</td>
+        <td>8192 <span class="kv">(4096 if VRAM-tight)</span></td>
+        <td>5 <span class="kv">(3 @ 4096)</span></td>
+        <td>1024</td>
+        <td>~3500</td>
+        <td>KV cache eats the small VRAM headroom — don't over-allocate.</td>
+      </tr>
+      <tr>
+        <td><b>8 GB GPU</b></td>
+        <td>phi4-mini / 7–8B Q4</td>
+        <td>16384</td>
+        <td>6–8</td>
+        <td>1536</td>
+        <td>~8000</td>
+        <td>Comfortable; can raise TopK for synthesis questions.</td>
+      </tr>
+      <tr>
+        <td><b>16–24 GB GPU</b></td>
+        <td>8–14B, long-context</td>
+        <td>32768+</td>
+        <td>8–10</td>
+        <td>2048</td>
+        <td>~16000</td>
+        <td>Summarization (§3.4) becomes practical; longer chats stay coherent.</td>
+      </tr>
+      <tr>
+        <td><b>CPU-only / no GPU</b></td>
+        <td>small model (≤ 3–4B)</td>
+        <td>4096</td>
+        <td>3–4</td>
+        <td>768</td>
+        <td>~1800</td>
+        <td>Large <code>num_ctx</code> makes prefill <em>slow</em> on CPU — keep it tight.</td>
+      </tr>
+      <tr>
+        <td><b>Hosted / big-context API</b></td>
+        <td>frontier models (128K+)</td>
+        <td>n/a (provider-managed)</td>
+        <td>8–12</td>
+        <td>2048+</td>
+        <td>large</td>
+        <td>Window rarely the limit; cost &amp; latency are — budgeting still pays off.</td>
+      </tr>
+    </table>
+
+    <div class="note">
+      <b>Rule of thumb:</b> <code>num_ctx</code> ≥
+      <code>tokens(system) + TopK×chunkTokens + maxHistoryTokens + reservedAnswer</code>,
+      plus ~10% headroom. Make <code>num_ctx</code>, <code>ReservedAnswerTokens</code>, and
+      <code>MaxHistoryTokens</code> config values (alongside <code>RagOptions</code>) so each deployment tunes
+      them to its hardware without code changes.
+    </div>
+
+    <h2>6 · How it looks in code (sketch)</h2>
+    <p>Add a context window setting to <code>OllamaOptions</code> and pass it per chat call:</p>
+    <pre><code>// OllamaOptions
+public int NumCtx { get; set; } = 8192;
+
+// when calling the chat client (Microsoft.Extensions.AI):
+var options = new ChatOptions
+{
+    MaxOutputTokens = ragOptions.ReservedAnswerTokens,        // reserve space for the answer
+    AdditionalProperties = new() { ["num_ctx"] = ollama.NumCtx } // Ollama window
+    // NOTE: confirm the exact key/mechanism for num_ctx against the installed
+    // OllamaSharp / Microsoft.Extensions.AI version before relying on it.
+};
+await chatClient.GetStreamingResponseAsync(messages, options);</code></pre>
+
+    <p>Budget-trim history before building the prompt (replaces the fixed "last 10"):</p>
+    <pre><code>static int Est(string s) => s.Length / 4;                     // ~4 chars / token
+
+int promptBudget  = ollama.NumCtx - rag.ReservedAnswerTokens;
+int fixedCost     = Est(systemRules) + Est(contextBlock) + Est(question);
+int historyBudget = promptBudget - fixedCost;
+
+var kept = new List<Message>();
+foreach (var msg in history.AsEnumerable().Reverse())        // newest first
+{
+    var cost = Est(msg.Content);
+    if (historyBudget - cost < 0) break;                     // stop when it won't fit
+    historyBudget -= cost;
+    kept.Add(msg);
+}
+kept.Reverse();                                              // back to chronological order
+// system + chunks + question are added separately and never trimmed</code></pre>
+
+    <div class="note">
+      Char/4 is a cheap estimate; it's intentionally conservative. For exact counts you'd use a real
+      tokenizer, but for a budgeting guard the estimate plus headroom is enough.
+    </div>
+
+    <h2>7 · Caveats</h2>
+    <ul>
+      <li><b>Bigger <code>num_ctx</code> is not free:</b> KV-cache VRAM and prefill time grow with it. Right-size, don't
+        max out.</li>
+      <li><b>Estimates drift:</b> code, non-English text, and unusual formatting tokenize differently from ~4
+        chars/token. Keep headroom.</li>
+      <li><b>Truncation is invisible:</b> there's no exception when Ollama clips a prompt — which is exactly why
+        app-side budgeting (not "hope it fits") is the safe design.</li>
+      <li><b>Chunks vs history:</b> chunks are re-fetched per turn and bounded by <code>TopK</code> — they don't grow.
+        <em>History</em> is the only part that grows unbounded, so it's the part we trim.</li>
+    </ul>
+
+    <hr />
+
+    <h2>Learn more</h2>
+    <ul>
+      <li><a href="https://github.com/ollama/ollama/blob/main/docs/modelfile.md#valid-parameters-and-values">Ollama —
+          <code>num_ctx</code> and model parameters</a></li>
+      <li><a
+          href="https://github.com/ollama/ollama/blob/main/docs/faq.md#how-can-i-specify-the-context-window-size">Ollama
+          FAQ — specifying the context window size</a></li>
+      <li><a href="https://arxiv.org/abs/2307.03172">"Lost in the Middle" — why position in the window matters</a></li>
+      <li><a href="https://huggingface.co/docs/transformers/main/en/llm_tutorial_optimization#key-value-cache">Hugging
+          Face — the KV cache (why <code>num_ctx</code> costs memory)</a></li>
+      <li><a href="https://platform.openai.com/tokenizer">OpenAI Tokenizer — see the chars↔tokens relationship</a></li>
+      <li><a href="https://www.pinecone.io/learn/chunking-strategies/">Pinecone — chunking (controls the per-chunk token
+          cost)</a></li>
+    </ul>
+
+    <footer>
+      Document-Rag · Knowledge Transfer · Context Window Handling.<br />
+      Open in any browser. Dark by default, monospace, no animation.
+    </footer>
+
+  </div>
+</body>
+
+</html>

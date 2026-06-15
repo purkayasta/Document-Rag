@@ -9,9 +9,23 @@ All endpoints in Phase 4 are pure CRUD with no complex business logic, so they a
 
 ---
 
-## Tasks
+## Sub-phases
 
-### 4.1 — List all sessions (in API project)
+Pure CRUD added to `SessionEndpoints.cs`, plus the cross-cutting behaviors that keep the sidebar correct.
+
+| Sub-phase | Delivers | Depends on |
+|---|---|---|
+| **4.1 Session list & read** | `GET /sessions`, `GET /sessions/{id}` | Phase 1, Phase 3 |
+| **4.2 Rename & delete** | `PATCH /sessions/{id}`, `DELETE /sessions/{id}` | Phase 1 |
+| **4.3 Cross-cutting behavior** | `UpdatedAt` maintenance, document-delete impact | 4.1, 4.2 |
+
+---
+
+## Sub-phase 4.1 — Session list & read
+
+> **Delivers:** the two read endpoints the sidebar and chat view need. · **Depends on:** Phase 1 (schema) + Phase 3 (messages exist). · **Checkpoint:** list returns sessions newest-active-first with a preview; single returns the session + ordered messages.
+
+### 4.1.1 — List all sessions (in API project)
 
 Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
@@ -45,7 +59,7 @@ app.MapGet("/sessions", async (AppDbContext db) =>
 
 Ordered by `UpdatedAt DESC` — most recently active session appears at the top of the sidebar.
 
-### 4.2 — Get single session with messages (in API project)
+### 4.1.2 — Get single session with messages (in API project)
 
 Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
@@ -79,7 +93,13 @@ app.MapGet("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext db)
 });
 ```
 
-### 4.3 — Rename a session (in API project)
+---
+
+## Sub-phase 4.2 — Rename & delete
+
+> **Delivers:** the two mutation endpoints. · **Depends on:** Phase 1. · **Checkpoint:** rename validates + updates title; delete cascades messages.
+
+### 4.2.1 — Rename a session (in API project)
 
 Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
@@ -110,7 +130,7 @@ app.MapPatch("/sessions/{sessionId:guid}", async (
 public record RenameSessionRequest(string Title);
 ```
 
-### 4.4 — Delete a session (in API project)
+### 4.2.2 — Delete a session (in API project)
 
 Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
@@ -133,15 +153,19 @@ app.MapDelete("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext 
 
 No document data is touched — deleting a session only removes the conversation turns.
 
-### 4.5 — Session UpdatedAt maintenance
+---
+
+## Sub-phase 4.3 — Cross-cutting behavior
+
+> **Delivers:** the rules that keep the sidebar sorted and explain document-delete semantics. · **Depends on:** 4.1, 4.2. · **Checkpoint:** sending a message bumps `UpdatedAt`; deleting a document leaves conversations intact.
+
+### 4.3.1 — Session UpdatedAt maintenance
 
 Every time a new message is saved (in Phase 3's chat endpoint), `session.UpdatedAt` is set to `DateTime.UtcNow` before `SaveChangesAsync()`. This keeps the session list sorted correctly by activity. Already handled in Phase 3 — included here for completeness.
 
----
+### 4.3.2 — Document delete impact on conversations
 
-## Document Delete Impact on Conversations
-
-When a document is deleted (Phase 2, task 2.9):
+When a document is deleted (Phase 2, sub-phase 2.5):
 - All `DocumentChunks` are removed (cascade via FK)
 - The document will not appear in future vector searches
 - **All existing `Messages` are untouched** — they have no FK to documents
@@ -166,9 +190,9 @@ When a document is deleted (Phase 2, task 2.9):
 
 ## Verify Phase 4 Complete
 
-- [ ] Create 3 sessions, send messages in each — `GET /sessions` returns all 3, ordered most recent first
-- [ ] `GET /sessions/{id}` returns the session with all messages ordered by `CreatedAt ASC`
-- [ ] `PATCH /sessions/{id}` updates the title — `GET /sessions` reflects the new title
-- [ ] `DELETE /sessions/{id}` removes the session — `SELECT * FROM Messages WHERE SessionId = '{id}'` returns 0 rows
-- [ ] Session title auto-generates from "New Conversation" after first exchange
-- [ ] Deleting a document does not affect any session's message history
+- [ ] **(4.1)** Create 3 sessions, send messages in each — `GET /sessions` returns all 3, ordered most recent first
+- [ ] **(4.1)** `GET /sessions/{id}` returns the session with all messages ordered by `CreatedAt ASC`
+- [ ] **(4.2)** `PATCH /sessions/{id}` updates the title — `GET /sessions` reflects the new title
+- [ ] **(4.2)** `DELETE /sessions/{id}` removes the session — `SELECT * FROM Messages WHERE SessionId = '{id}'` returns 0 rows
+- [ ] **(4.3)** Session title auto-generates from "New Conversation" after first exchange
+- [ ] **(4.3)** Deleting a document does not affect any session's message history

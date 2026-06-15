@@ -11,11 +11,11 @@ A local RAG (Retrieval-Augmented Generation) system where users upload documents
 | Layer | Technology | Reason |
 |---|---|---|
 | Backend | .NET 10 — ASP.NET Core Minimal API | Requested |
-| Frontend | React 19 + Vite | Requested |
-| Database | SQL Server 2025 (Docker) | Native `VECTOR` type, DiskANN index, native `json` type — no separate vector DB needed |
-| ORM | EF Core 10 | First-class SQL Server 2025 support; `UseCompatibilityLevel(170)` unlocks native `json` and `vector` types |
+| Frontend | React 19 + Vite + shadcn/ui (Tailwind v4) | Requested; shadcn for components + CSS-variable theming (light/dark) |
+| Database | SQL Server 2025 (Docker) | Native `VECTOR` type + `VECTOR_DISTANCE`, native `json` type — no separate vector DB needed (DiskANN `VECTOR_SEARCH` available as a future scaling step) |
+| ORM | EF Core 10 | First-class SQL Server 2025 support; `UseCompatibilityLevel(170)` unlocks native `json` type, and `SqlVector<float>` + `EF.Functions.VectorDistance` map the native `vector` type |
 | Migrations | DbUp | Plain SQL scripts embedded in a dedicated console project; run automatically as a Docker service on every `docker-compose up` |
-| AI Orchestration | Microsoft Semantic Kernel | Native Ollama connector — handles embeddings + streaming chat; swap provider without changing business logic |
+| AI Abstraction | Microsoft.Extensions.AI + OllamaSharp | `IChatClient` (streaming chat) + `IEmbeddingGenerator` (embeddings); OllamaSharp implements both natively. Swap provider without changing business logic |
 | Embeddings | Ollama — `nomic-embed-text` (768 dims) | Local, fast, strong English retrieval quality (~500MB VRAM) |
 | LLM | Ollama — `phi4-mini` | ~2.3GB VRAM (Q4); Microsoft-built for precise instruction following — critical for RAG accuracy |
 | File Storage | Local filesystem (`./uploads`) | MVP scope |
@@ -27,14 +27,15 @@ A local RAG (Retrieval-Augmented Generation) system where users upload documents
 
 ## Key Design Decisions
 
-### Why Semantic Kernel over raw HttpClient?
-- `IChatCompletionService` and `ITextEmbeddingGenerationService` — unified interfaces, swap Ollama for any provider without touching business logic
-- Streaming built-in via `IAsyncEnumerable<StreamingChatMessageContent>` — no manual NDJSON parsing
-- Current Ollama API: `new OllamaApiClient(...).AsChatCompletionService()` / `.AsTextEmbeddingGenerationService()`
+### Why Microsoft.Extensions.AI over Semantic Kernel (or raw HttpClient)?
+- `IChatClient` (chat + streaming) and `IEmbeddingGenerator<string, Embedding<float>>` (embeddings) — unified, provider-agnostic interfaces; swap Ollama for any provider without touching business logic
+- Streaming built-in via `IAsyncEnumerable<ChatResponseUpdate>` — no manual NDJSON parsing
+- `OllamaSharp.OllamaApiClient` implements both interfaces natively, so no Semantic Kernel is needed. We use none of SK's orchestration (Kernel, plugins, planners, agents), so it would be dead weight. MEAI also supports function calling if that's ever required.
+- Registration via MEAI DI helpers: `services.AddChatClient(...)` / `services.AddEmbeddingGenerator(...)`
 
 ### Why SQL Server 2025 for vectors?
-- Native `VECTOR(768)` column type with `VECTOR_DISTANCE('cosine', ...)` function
-- DiskANN-powered `VECTOR_SEARCH` for approximate nearest neighbour at scale
+- Native `VECTOR(768)` column type, queried in EF Core 10 via `EF.Functions.VectorDistance('cosine', …)`
+- **MVP uses exact KNN** — `VECTOR_DISTANCE` + `ORDER BY` + `TOP K`. At this scale (one local user, modest document count) brute-force exact search is fast and simplest. DiskANN-powered `VECTOR_SEARCH` for approximate nearest-neighbour is available as a future scaling step if the chunk count grows large.
 - Native `json` column type (with `UseCompatibilityLevel(170)`) — DB validates JSON on write
 - No separate vector database to operate or keep in sync
 
@@ -176,7 +177,7 @@ Chunk the markdown
     │
     ▼
 Embed chunks in batches of 5
-    │  SK ITextEmbeddingGenerationService → Ollama nomic-embed-text → float[768]
+    │  IEmbeddingGenerator<string,Embedding<float>> → Ollama nomic-embed-text → SqlVector<float>(768)
     │
     ▼
 Bulk insert DocumentChunks with VECTOR(768) embeddings
@@ -187,7 +188,7 @@ Generate tags via phi4-mini
     │  Output: JSON array of 5-10 descriptive tags
     │
     ▼
-Embed each tag → average all embeddings → float[768] centroid
+Embed each tag → average all embeddings → SqlVector<float>(768) centroid
     │
     ▼
 Update Document row: Tags (json), TagsEmbedding (VECTOR(768))
@@ -203,7 +204,7 @@ User sends message
 Save user Message to DB
     │
     ▼
-Embed question via SK → Ollama nomic-embed-text → float[768]
+Embed question via IEmbeddingGenerator → Ollama nomic-embed-text → SqlVector<float>(768)
     │
     ▼
 Semantic tag pre-filtering
@@ -229,9 +230,9 @@ Dynamic prompt builder
     │  Inject last 10 conversation turns
     │
     ▼
-SK IChatCompletionService.GetStreamingChatMessageContentsAsync()
+IChatClient.GetStreamingResponseAsync()
     │  → Ollama phi4-mini streams tokens via NDJSON
-    │  → SK yields IAsyncEnumerable<StreamingChatMessageContent>
+    │  → yields IAsyncEnumerable<ChatResponseUpdate>
     │
     ▼
 Stream each token as SSE event → frontend
@@ -261,7 +262,7 @@ Fire-and-forget: auto-generate session title (first exchange only)
 
 ---
 
-## Caching Strategy (Phase 6)
+## Caching Strategy (Phase 7)
 
 All caching uses `IDistributedCache` — in-memory now, swap to Redis by changing one line in `Program.cs`.
 
@@ -289,6 +290,8 @@ Both caches are invalidated (via a version token bump) on every document upload 
 | DELETE | /sessions/{id} | Delete session + messages |
 | POST | /sessions/{id}/messages | Send message — streams SSE response |
 | GET | /sessions/{id}/messages | Get messages only |
+| GET | /logs/stream | Live log stream (SSE) |
+| GET | /logs | Recent logs since a cursor (polling) |
 
 ---
 
@@ -348,10 +351,15 @@ Document-Rag/
     └── Frontend/
         └── document-rag-ui/
             ├── src/
-            │   ├── components/
-            │   ├── pages/
-            │   └── api/
-            └── vite.config.ts
+            │   ├── pages/         ← route targets (routing lives here)
+            │   ├── layouts/       ← RootLayout (sidebar + Outlet)
+            │   ├── components/    ← reusable, standalone, presentational (+ ui/ shadcn primitives)
+            │   ├── hooks/         ← reusable logic (call services)
+            │   ├── services/      ← one module per resource: documentService, sessionService, messageService (+ http.ts)
+            │   ├── lib/           ← cn() util
+            │   └── routes.tsx     ← createBrowserRouter table
+            ├── components.json    ← shadcn config
+            └── vite.config.ts     ← Tailwind plugin + @ alias + /api proxy
 ```
 
 **Why separate projects?**
@@ -368,5 +376,6 @@ Document-Rag/
 | 2 | Document ingestion — upload, dedup, auto-replace, converters, chunking, embeddings, tags, cascade delete |
 | 3 | RAG query pipeline — tag-aware vector search, dynamic prompt builder, SK streaming, SSE |
 | 4 | Conversation history — session CRUD, message persistence, auto-title |
-| 5 | Frontend — React 19 + Vite, chat UI, session sidebar, document upload panel |
-| 6 | Caching — `IDistributedCache` over embeddings + search; version-token invalidation |
+| 5 | Frontend — React 19 + Vite + shadcn/ui (Tailwind v4), chat UI, session sidebar, document upload panel, light/dark theming |
+| 6 | LogStreaming — Serilog + rolling file logs, live SSE `/logs` stream, frontend `/logs` page + nav, app-wide instrumentation |
+| 7 | Caching — `IDistributedCache` over embeddings + search; version-token invalidation |

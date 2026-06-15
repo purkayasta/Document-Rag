@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KT — The KV Cache</title>
+<style>
+  :root {
+    --bg: #000000;
+    --bg-soft: #060a06;
+    --bg-code: #0a110a;
+    --green: #00ff41;
+    --green-dim: #2fae5a;
+    --green-bright: #66ff8c;
+    --green-line: #103a1d;
+    --amber: #ffd166;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--green);
+    font-family: "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, "Courier New", monospace;
+    font-size: 15px; line-height: 1.7; letter-spacing: 0.2px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 48px 24px 96px; }
+
+  header.banner { border: 1px solid var(--green-line); background: var(--bg-soft); padding: 20px 24px; margin-bottom: 40px; }
+  header.banner .prompt { color: var(--green-dim); }
+  header.banner h1 { margin: 6px 0 4px; font-size: 26px; color: var(--green-bright); letter-spacing: 1px; }
+  header.banner p { margin: 0; color: var(--green-dim); }
+
+  h2 { color: var(--green-bright); font-size: 20px; margin: 44px 0 14px; padding-bottom: 6px; border-bottom: 1px solid var(--green-line); }
+  h3 { color: var(--green-bright); font-size: 16px; margin: 28px 0 8px; }
+
+  p { margin: 10px 0; }
+  a { color: var(--green-bright); text-decoration: underline; text-underline-offset: 3px; }
+  a:hover { background: var(--green-line); }
+  strong { color: var(--green-bright); }
+  em { color: var(--green-dim); font-style: normal; }
+
+  code { background: var(--bg-code); border: 1px solid var(--green-line); padding: 1px 6px; color: var(--green-bright); font-size: 0.92em; }
+  pre { background: var(--bg-code); border: 1px solid var(--green-line); padding: 16px 18px; overflow-x: auto; margin: 14px 0; }
+  pre code { border: none; padding: 0; background: none; color: var(--green); }
+
+  ul, ol { padding-left: 22px; }
+  li { margin: 5px 0; }
+
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.9em; }
+  th, td { border: 1px solid var(--green-line); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { color: var(--green-bright); background: var(--bg-soft); }
+
+  .card { border: 1px solid var(--green-line); background: var(--bg-soft); padding: 4px 22px 18px; margin: 22px 0; }
+  .kv { color: var(--green-dim); }
+  .kv b { color: var(--green-bright); }
+
+  .note { border-left: 3px solid var(--amber); background: #0e0c05; color: var(--amber); padding: 10px 16px; margin: 16px 0; }
+  .note b { color: var(--amber); }
+
+  hr { border: none; border-top: 1px solid var(--green-line); margin: 40px 0; }
+  footer { color: var(--green-dim); font-size: 0.85em; margin-top: 48px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="banner">
+    <div class="prompt">user@document-rag:~/KT$ cat kv-cache</div>
+    <h1>The KV Cache</h1>
+    <p>What it is, how it works, why it exists — and why it sets the price of <code>num_ctx</code>.</p>
+  </header>
+
+  <h2>0 · TL;DR</h2>
+  <ul>
+    <li>Generating text one token at a time would re-read the <em>entire</em> sequence on every step — quadratic, wasteful work.</li>
+    <li>The <strong>KV cache</strong> stores the attention <strong>Keys (K)</strong> and <strong>Values (V)</strong> of every token already processed, so each new token only computes <em>its own</em> K/V and reuses the rest.</li>
+    <li>It trades <strong>memory for speed</strong>: generation becomes near-linear, but the cache consumes VRAM that grows <strong>linearly with the number of tokens in the window</strong>.</li>
+    <li>That linear growth is exactly why <code>num_ctx</code> isn't free — see <a href="context-window.html">context-window.html</a>. Big window → big KV cache → more VRAM and slower prefill.</li>
+  </ul>
+
+  <h2>1 · What it is</h2>
+  <p>
+    Transformers generate <strong>autoregressively</strong>: token by token, each new token attending to all
+    previous tokens. Attention computes three projections per token — <strong>Query (Q)</strong>,
+    <strong>Key (K)</strong>, <strong>Value (V)</strong>. A token's output is a weighted blend of the
+    <em>Values</em> of earlier tokens, where the weights come from comparing <em>this</em> token's Query
+    against every earlier token's Key.
+  </p>
+  <p>
+    The crucial observation: a token's K and V <strong>never change</strong> once computed — they don't depend
+    on what comes after. So instead of recomputing K and V for the whole sequence at every step, we compute
+    them <strong>once per token</strong> and keep them. That store is the <strong>KV cache</strong>: the K and
+    V tensors for every token seen so far, held <em>per layer</em>.
+  </p>
+
+  <h2>2 · How it works (decode loop)</h2>
+<pre><code>Prompt phase ("prefill"):
+  - run the whole prompt through the model in one pass
+  - fill the KV cache with K,V for every prompt token, at every layer
+
+Generation phase ("decode"), repeated per new token:
+  1. take the single newest token
+  2. compute its Q, K, V
+  3. APPEND its K,V to the cache
+  4. attention = softmax(Q · Kᵀ_cached) · V_cached   ← reuses the whole cache
+  5. emit the next token, go to 1</code></pre>
+  <p>
+    Without the cache, step 4 would recompute K and V for <em>all</em> prior tokens every single step —
+    O(n²) total. With the cache, each step does O(n) work against the stored K/V. For a 1,000-token answer
+    that is the difference between "snappy" and "unusably slow."
+  </p>
+
+  <h2>3 · Why it exists — the trade-off</h2>
+  <div class="card">
+    <p class="kv"><b>Saves:</b> redundant recomputation. Decode goes from quadratic to roughly linear per token.</p>
+    <p class="kv"><b>Costs:</b> memory. The cache must hold K and V for <em>every token in the window</em>, across
+      <em>every layer</em>. This VRAM is separate from — and on top of — the model weights.</p>
+    <p class="kv"><b>The consequence you feel:</b> the model's window size (<code>num_ctx</code>) is bounded not
+      just by what the model supports, but by how much KV cache your GPU can hold alongside the weights.</p>
+  </div>
+
+  <h2>4 · The memory formula</h2>
+  <p>For a full-attention model the KV cache size is approximately:</p>
+<pre><code>kv_bytes ≈ 2 × n_layers × seq_len × n_kv_heads × head_dim × bytes_per_element
+           ^                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+           K and V                             ( = the KV dimension, d_kv )</code></pre>
+  <p>
+    Per token, that's <code>2 × n_layers × d_kv × bytes</code>. Multiply by <code>seq_len</code> for the total.
+    Two terms dominate what you can control: <strong><code>seq_len</code></strong> (≈ <code>num_ctx</code>) and
+    <strong>precision</strong> (fp16 = 2 bytes, 8-bit = 1, 4-bit = 0.5).
+  </p>
+
+  <h3>Worked example — a generic 7B (fp16, no GQA)</h3>
+  <p class="kv">L = 32 layers, d_model = 4096, fp16 (2 bytes), KV dim = d_model:</p>
+<pre><code>per token = 2 × 32 × 4096 × 2 bytes ≈ 524,288 bytes ≈ 0.5 MB / token
+
+  ctx  4096  →  ~2.0 GB
+  ctx  8192  →  ~4.0 GB     ← KV cache alone, on top of ~14 GB of fp16 weights
+  ctx 16384  →  ~8.0 GB</code></pre>
+  <div class="note">
+    <b>This is why "just set num_ctx = 128K" is wrong.</b> For that 7B, a 128K window would need ~64 GB of KV
+    cache — far beyond a consumer GPU. The window you can <em>afford</em> is usually smaller than the window
+    the model <em>supports</em>.
+  </div>
+
+  <h3>What shrinks it — GQA &amp; quantization</h3>
+  <p>
+    <code>phi4-mini</code> is much smaller than 7B <em>and</em> uses <strong>Grouped-Query Attention (GQA)</strong>,
+    so its KV cache is a fraction of the example above. GQA lets many Query heads share a few Key/Value heads,
+    shrinking <code>n_kv_heads</code> (and therefore <code>d_kv</code>) by 4×–8×. Combined with its smaller
+    layer count/width, phi4-mini's KV cache at 8K is on the order of <em>hundreds of MB</em>, not gigabytes —
+    which is what makes <code>num_ctx = 8192</code> realistic on a 4 GB GPU once the ~2.3 GB Q4 weights are loaded.
+  </p>
+  <table>
+    <tr><th>Lever</th><th>Effect on KV cache</th></tr>
+    <tr><td><b>Smaller <code>num_ctx</code></b></td><td>linear reduction — half the window, half the cache</td></tr>
+    <tr><td><b>GQA / MQA</b> (model architecture)</td><td>fewer KV heads → 4×–8× smaller (already baked into phi4-mini)</td></tr>
+    <tr><td><b>KV quantization</b> (e.g. 8-bit / 4-bit cache)</td><td>2×–4× smaller, slight quality cost</td></tr>
+    <tr><td><b>Sliding-window attention</b></td><td>caps cache at a fixed window regardless of total length</td></tr>
+  </table>
+
+  <h2>5 · Prefill vs. decode (where the time goes)</h2>
+  <ul>
+    <li><strong>Prefill</strong> processes the whole prompt at once to populate the cache. Its cost grows with
+      <em>prompt length</em> — a longer system prompt + more retrieved chunks + more history = slower
+      first token. (Another reason to budget the prompt — see <a href="context-window.html">context-window.html</a>.)</li>
+    <li><strong>Decode</strong> emits one token per step, each cheap thanks to the cache. Cost grows with
+      <em>answer length</em>.</li>
+  </ul>
+  <p>So "time to first token" is dominated by prefill (prompt size); "tokens per second" after that is decode.</p>
+
+  <h2>6 · Why this matters for Document-Rag</h2>
+  <ul>
+    <li>The KV cache is the hidden reason <code>OllamaOptions.NumCtx</code> has a ceiling on a 4 GB GPU: weights (~2.3 GB) + KV cache must both fit. We chose <strong>8192</strong> as a window that holds our prompt budget without blowing past VRAM.</li>
+    <li>It's why the per-system table in <a href="context-window.html">context-window.html</a> raises <code>num_ctx</code> as VRAM grows (8 GB → 16384, 24 GB → 32768+): more VRAM = room for a bigger cache.</li>
+    <li>It's why we <em>budget</em> the prompt (trim history, cap <code>TopK</code>) instead of relying on a huge window — keeping the cache small keeps both VRAM and prefill latency down. See <a href="rag-options.html">rag-options.html</a>.</li>
+  </ul>
+
+  <hr />
+
+  <h2>Learn more</h2>
+  <ul>
+    <li><a href="https://huggingface.co/docs/transformers/main/en/llm_tutorial_optimization#key-value-cache">Hugging Face — the Key-Value cache explained</a></li>
+    <li><a href="https://arxiv.org/abs/2305.13245">GQA: Grouped-Query Attention (Ainslie et al.)</a></li>
+    <li><a href="https://arxiv.org/abs/2309.06180">PagedAttention / vLLM — efficient KV-cache memory management</a></li>
+    <li><a href="https://jalammar.github.io/illustrated-transformer/">The Illustrated Transformer — Q/K/V attention, visually</a></li>
+    <li><a href="https://github.com/ollama/ollama/blob/main/docs/faq.md#how-can-i-specify-the-context-window-size">Ollama FAQ — context window size (the cache you pay for)</a></li>
+    <li><a href="context-window.html">KT — Context Window Handling (the companion to this doc)</a></li>
+  </ul>
+
+  <footer>
+    Document-Rag · Knowledge Transfer · The KV Cache.<br />
+    Open in any browser. Dark by default, monospace, no animation.
+  </footer>
+
+</div>
+</body>
+</html>
