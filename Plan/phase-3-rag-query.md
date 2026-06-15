@@ -3,6 +3,11 @@
 ## Goal
 A working `POST /sessions/{id}/messages` endpoint that embeds the user question, retrieves relevant chunks via SQL Server 2025 vector search, builds a prompt, and streams the LLM response token-by-token back to the client using SSE — all via Semantic Kernel + Ollama.
 
+## Architecture
+
+- **Services project** (`Document-Rag.Services`): `VectorSearchService`, `PromptBuilder`, and related logic
+- **API project** (`Document-Rag.Api`): `SessionEndpoints` — thin handlers that call services and manage HTTP streaming
+
 ---
 
 ## Streaming: How It Works End-to-End
@@ -36,9 +41,9 @@ Caching (embedding cache + vector search result cache via `IDistributedCache`) i
 
 ---
 
-### 3.2 — Vector search service (tag-aware)
+### 3.2 — Vector search service (in Services project)
 
-Search runs in two steps:
+Create `backend/Document-Rag.Services/Services/VectorSearchService.cs`. Search runs in two steps:
 
 1. **Semantic tag expansion** — run `VECTOR_DISTANCE` on `DocumentTags.TagEmbedding` vs. the query embedding. If any tags match closely enough (distance < `TagMatchThreshold`, default 0.3), collect their `DocumentId`s as a pre-filter set.
 2. **Chunk similarity search** — run `VECTOR_DISTANCE` on `DocumentChunks`, scoped to the pre-filter set if one exists, otherwise global across all documents.
@@ -112,9 +117,9 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
 public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, double Distance);
 ```
 
-### 3.2 — Dynamic prompt builder
+### 3.3 — Dynamic prompt builder (in Services project)
 
-The prompt is constructed at runtime based on retrieval quality and conversation state. Four dynamic decisions are made every call:
+Create `backend/Document-Rag.Services/Services/PromptBuilder.cs`. The prompt is constructed at runtime based on retrieval quality and conversation state. Four dynamic decisions are made every call:
 
 1. **Relevance threshold filter** — chunks with `Distance > RelevanceThreshold` (default 0.5) are discarded before the prompt is built. Weak context confuses small models more than no context.
 2. **No-context short-circuit** — if zero chunks survive the filter, skip the LLM entirely and return a canned response. This saves GPU time and avoids the model inventing an answer.
@@ -218,7 +223,7 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions)
 }
 ```
 
-### 3.2a — No-context short-circuit in the chat endpoint
+### 3.3a — No-context short-circuit in the chat endpoint (in API project)
 
 When `PromptBuilder.Build()` returns `null`, skip the LLM entirely:
 
@@ -248,7 +253,9 @@ await foreach (var token in chatService.GetStreamingChatMessageContentsAsync(cha
 ```
 ```
 
-### 3.3 — Chat endpoint with SSE streaming
+### 3.4 — Chat endpoint with SSE streaming (in API project)
+
+Create `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`. The endpoint calls services from the Services project to handle the RAG pipeline, then streams the response.
 
 ```
 POST /sessions/{sessionId}/messages
@@ -335,7 +342,9 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
 });
 ```
 
-### 3.4 — Auto-title generation (fire and forget)
+### 3.5 — Auto-title generation (fire and forget)
+
+This helper can live in either project. For simplicity, keep it in the endpoint file in the API project:
 
 ```csharp
 private static async Task GenerateSessionTitleAsync(
@@ -368,7 +377,9 @@ private static async Task GenerateSessionTitleAsync(
 }
 ```
 
-### 3.5 — Session creation endpoint
+### 3.6 — Session creation endpoint (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 POST /sessions
@@ -390,7 +401,9 @@ app.MapPost("/sessions", async (AppDbContext db) =>
 });
 ```
 
-### 3.6 — Get session messages endpoint
+### 3.7 — Get session messages endpoint (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions/{sessionId}/messages
@@ -411,6 +424,20 @@ app.MapGet("/sessions/{sessionId:guid}/messages", async (Guid sessionId, AppDbCo
     return Results.Ok(messages);
 });
 ```
+
+---
+
+## Register Services in ServiceCollectionExtensions
+
+Add to `backend/Document-Rag.Services/ServiceCollectionExtensions.cs`:
+
+```csharp
+// Services — Phase 3
+services.AddScoped<VectorSearchService>();
+services.AddScoped<PromptBuilder>();
+```
+
+These are now available to any endpoint in the API project.
 
 ---
 

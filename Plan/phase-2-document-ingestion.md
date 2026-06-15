@@ -7,6 +7,8 @@ A working `POST /documents/upload` endpoint that: deduplicates by content hash, 
 
 ## NuGet Packages to Add
 
+Add to **Document-Rag.Services** project:
+
 | Package | Purpose |
 |---|---|
 | `PdfPig` | Extract text from PDF files |
@@ -16,9 +18,17 @@ Markdig is not needed for conversion — we only need it if we parse markdown st
 
 ---
 
+## Architecture Notes
+
+All services in this phase go in `Document-Rag.Services/Services/`. The API project registers them via `ServiceCollectionExtensions` (Phase 1) and only contains endpoint handlers that call these services.
+
+---
+
 ## Tasks
 
-### 2.1 — Content hash utility
+### 2.1 — Content hash utility (in Services project)
+
+Create `backend/Document-Rag.Services/Services/Helpers/FileHasher.cs`:
 
 ```csharp
 public static class FileHasher
@@ -35,7 +45,9 @@ public static class FileHasher
 
 Called before any conversion work. If `Documents.ContentHash` already contains this value, return 409 immediately.
 
-### 2.2 — Document converter service
+### 2.2 — Document converter service (in Services project)
+
+Create interfaces and implementations in `backend/Document-Rag.Services/Services/Converters/`:
 
 Interface:
 ```csharp
@@ -66,7 +78,9 @@ public interface IDocumentConverter
 
 Register all four in DI as `IEnumerable<IDocumentConverter>`. Create a `DocumentConverterService` that picks the right one by file extension (`.pdf`, `.docx`, `.txt`, `.md`).
 
-### 2.3 — Chunking service
+### 2.3 — Chunking service (in Services project)
+
+Create `backend/Document-Rag.Services/Services/ChunkingService.cs`:
 
 ```csharp
 public interface IChunkingService
@@ -101,7 +115,9 @@ IList<ReadOnlyMemory<float>> embeddings = await embeddingService.GenerateEmbeddi
 
 Process chunks in batches of 5 to avoid overwhelming Ollama during large document ingestion.
 
-### 2.5 — File storage service
+### 2.5 — File storage service (in Services project)
+
+Create `backend/Document-Rag.Services/Services/FileStorageService.cs`:
 
 ```csharp
 public interface IFileStorageService
@@ -115,7 +131,9 @@ public interface IFileStorageService
 - Create the uploads directory if it does not exist
 - `Delete` removes the file from disk; swallows `FileNotFoundException` (file already gone is not an error)
 
-### 2.6 — Document ingestion orchestrator
+### 2.6 — Document ingestion orchestrator (in Services project)
+
+Create `backend/Document-Rag.Services/Services/DocumentIngestionService.cs`. This is the core business logic that orchestrates all the above services.
 
 Three upload scenarios and how each is handled:
 
@@ -203,9 +221,9 @@ public class DocumentIngestionService(
 }
 ```
 
-### 2.7 — Tag generation service
+### 2.7 — Tag generation service (in Services project)
 
-After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `json` column directly on the `Document` row (SQL Server 2025 native `json` type, not `NVARCHAR(MAX)`). A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
+Create `backend/Document-Rag.Services/Services/TagGenerationService.cs`. After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `json` column directly on the `Document` row (SQL Server 2025 native `json` type, not `NVARCHAR(MAX)`). A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
 
 No separate table. EF Core 10 with `UseCompatibilityLevel(170)` maps `List<string>` to the native `json` column type automatically — the database engine validates JSON on every write, so malformed payloads are rejected at the DB level without any application-side validation.
 
@@ -278,7 +296,9 @@ if (tags.Count > 0)
 
 Tags are non-critical — if tag generation fails, log a warning and continue. The document is fully indexed; tags just enhance search quality.
 
-### 2.8 — Upload endpoint
+### 2.8 — Upload endpoint (in API project)
+
+Create `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`. The endpoint is thin — it just calls `DocumentIngestionService` (from Services project) and formats the HTTP response.
 
 ```
 POST /documents/upload
@@ -330,7 +350,9 @@ Response (201 Created):
 }
 ```
 
-### 2.8 — List documents endpoint
+### 2.9 — List documents endpoint (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
 
 ```
 GET /documents
@@ -355,7 +377,9 @@ app.MapGet("/documents", async (AppDbContext db) =>
 });
 ```
 
-### 2.9 — Delete document endpoint
+### 2.10 — Delete document endpoint (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
 
 ```
 DELETE /documents/{id}
@@ -381,6 +405,32 @@ app.MapDelete("/documents/{id:guid}", async (
 Note: `db.Documents.Remove(doc)` is all that's needed — the `ON DELETE CASCADE` on `DocumentChunks.DocumentId` handles chunk removal at the DB level. EF Core will also issue delete commands for tracked chunks if they are loaded, but since we don't eagerly load `.Chunks` here, the cascade does the work.
 
 **Existing conversation messages are not affected** — answers are stored as plain text in the `Messages` table and have no FK relationship with documents.
+
+---
+
+---
+
+## Register Services in ServiceCollectionExtensions
+
+Add to `backend/Document-Rag.Services/ServiceCollectionExtensions.cs` (in the `AddApplicationServices` method):
+
+```csharp
+// Services — Phase 2
+services.AddScoped<IChunkingService, ChunkingService>();
+services.AddScoped<DocumentConverterService>();
+services.AddScoped<IFileStorageService, FileStorageService>();
+services.AddScoped<DocumentIngestionService>();
+services.AddScoped<TagGenerationService>();
+services.AddScoped<IEnumerable<IDocumentConverter>>(sp => new IDocumentConverter[]
+{
+    new PdfConverter(),
+    new DocxConverter(),
+    new PlainTextConverter(),
+    new MarkdownConverter()
+});
+```
+
+This is the only place where services are wired up. Any new project (CLI, background job, etc.) just calls `AddApplicationServices` and everything is ready.
 
 ---
 

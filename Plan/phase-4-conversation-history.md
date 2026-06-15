@@ -3,11 +3,17 @@
 ## Goal
 Complete session management API so the frontend can show a ChatGPT-like sidebar of past conversations, switch between them, rename, and delete them. The data model and core message saving are already in place from Phases 1–3. This phase adds the remaining CRUD surface.
 
+## Architecture
+
+All endpoints in Phase 4 are pure CRUD with no complex business logic, so they all go in the API project. No new services needed in this phase.
+
 ---
 
 ## Tasks
 
-### 4.1 — List all sessions
+### 4.1 — List all sessions (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions
@@ -39,7 +45,9 @@ app.MapGet("/sessions", async (AppDbContext db) =>
 
 Ordered by `UpdatedAt DESC` — most recently active session appears at the top of the sidebar.
 
-### 4.2 — Get single session with messages
+### 4.2 — Get single session with messages (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions/{sessionId}
@@ -71,7 +79,9 @@ app.MapGet("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext db)
 });
 ```
 
-### 4.3 — Rename a session
+### 4.3 — Rename a session (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 PATCH /sessions/{sessionId}
@@ -100,7 +110,9 @@ app.MapPatch("/sessions/{sessionId:guid}", async (
 public record RenameSesionRequest(string Title);
 ```
 
-### 4.4 — Delete a session
+### 4.4 — Delete a session (in API project)
+
+Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 DELETE /sessions/{sessionId}

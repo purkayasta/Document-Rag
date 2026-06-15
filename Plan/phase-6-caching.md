@@ -6,29 +6,38 @@ Layer `IDistributedCache` over the RAG pipeline to reduce GPU pressure and respo
 ## Why last?
 Caching is a correctness-neutral optimisation — the system produces the same answers with or without it. Implementing it last means it can be tested against a known-good baseline, and bugs in the pipeline are not masked by stale cached data during development.
 
+## Architecture
+
+Cache helpers and implementation updates live in **Services project**. All caching is transparent to the API project — it just calls services as before.
+
 ---
 
 ## Registration
 
-In `Program.cs` — in-memory implementation for now:
+`IDistributedCache` is already registered in `ServiceCollectionExtensions.AddApplicationServices()` (Phase 1) — in-memory implementation for now:
 ```csharp
-builder.Services.AddDistributedMemoryCache();
+services.AddDistributedMemoryCache();
 ```
 
-To swap to Redis later, replace that single line:
+To swap to Redis later in `ServiceCollectionExtensions`, replace that single line:
 ```csharp
-builder.Services.AddStackExchangeRedisCache(opt =>
-    opt.Configuration = builder.Configuration.GetConnectionString("Redis"));
+services.AddStackExchangeRedisCache(opt =>
+    opt.Configuration = configuration.GetConnectionString("Redis"));
 ```
 Nothing else in the codebase changes — all code depends on `IDistributedCache`, not the concrete implementation.
 
 ---
 
-## Shared cache helper
+## Shared cache helper (in Services project)
 
-`IDistributedCache` works with raw `byte[]`. This extension keeps callers clean:
+Create `backend/Document-Rag.Services/Infrastructure/DistributedCacheExtensions.cs`. `IDistributedCache` works with raw `byte[]`. This extension keeps callers clean:
 
 ```csharp
+namespace Document_Rag.Services.Infrastructure;
+
+using Microsoft.Extensions.Caching.Distributed;
+using System.Text.Json;
+
 public static class DistributedCacheExtensions
 {
     public static async Task<T?> GetAsync<T>(this IDistributedCache cache, string key)
@@ -51,7 +60,9 @@ public static class DistributedCacheExtensions
 
 ---
 
-## Cache layer 1 — Embedding cache
+## Cache layer 1 — Embedding cache (in Services project)
+
+Create `backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs`.
 
 **What:** The `float[]` embedding for a given piece of text.
 **Why it's safe:** Embeddings are deterministic — the same text always produces the same vector from the same model.
@@ -59,6 +70,13 @@ public static class DistributedCacheExtensions
 **Key:** SHA-256 of the UTF-8 text bytes, prefixed with `emb:`.
 
 ```csharp
+namespace Document_Rag.Services.Infrastructure;
+
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.SemanticKernel.TextToImage;
+using System.Security.Cryptography;
+using System.Text;
+
 public static class EmbeddingCacheHelper
 {
     private static readonly DistributedCacheEntryOptions Expiry = new()
@@ -87,7 +105,9 @@ Replace the direct `embeddingService.GenerateEmbeddingAsync(...)` call in the Ph
 
 ---
 
-## Cache layer 2 — Vector search result cache
+## Cache layer 2 — Vector search result cache (in Services project)
+
+Create `backend/Document-Rag.Services/Infrastructure/SearchCacheHelper.cs`.
 
 **What:** The top-K chunk results for a given query embedding.
 **Why it's safe:** Same embedding + same document set = same results.
@@ -99,6 +119,12 @@ Replace the direct `embeddingService.GenerateEmbeddingAsync(...)` call in the Ph
 A single key `search_version` stores a monotonically increasing counter. Every search cache key includes the current version. When the document set changes, increment the version — all old search keys are now orphaned and expire naturally via their sliding window.
 
 ```csharp
+namespace Document_Rag.Services.Infrastructure;
+
+using Microsoft.Extensions.Caching.Distributed;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
 public static class SearchCacheHelper
 {
     private static readonly DistributedCacheEntryOptions SearchExpiry = new()
@@ -129,7 +155,9 @@ public static class SearchCacheHelper
 }
 ```
 
-### Updated VectorSearchService
+### Updated VectorSearchService (in Services project)
+
+Update `backend/Document-Rag.Services/Services/VectorSearchService.cs` to accept `IDistributedCache`:
 
 ```csharp
 public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOptions<RagOptions> ragOptions)
@@ -153,8 +181,9 @@ public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOpti
 ### Invalidation call sites
 
 Add `await SearchCacheHelper.InvalidateAsync(cache)` in two places:
-1. `DocumentIngestionService.IngestAsync()` — after the final `SaveChangesAsync()` (new document added)
-2. The delete document endpoint — after `SaveChangesAsync()` (document removed)
+
+1. **In Services project**: `DocumentIngestionService.IngestAsync()` — after the final `SaveChangesAsync()` (new document added)
+2. **In API project**: Delete document endpoint — after `SaveChangesAsync()` (document removed)
 
 ---
 
