@@ -7,9 +7,10 @@ A clean chat interface with a session sidebar (ChatGPT-like), a document upload 
 
 ## Setup
 
+Run from the repo root:
 ```
-npm create vite@latest document-rag-ui -- --template react-ts
-cd document-rag-ui
+npm create vite@latest src/Frontend/document-rag-ui -- --template react-ts
+cd src/Frontend/document-rag-ui
 npm install
 ```
 
@@ -165,11 +166,14 @@ async function sendMessage(sessionId, content, onToken, onDone) {
 
 ### 5.6 — Vite proxy configuration
 
-In `vite.config.ts`, proxy all `/api/*` requests to the backend to avoid CORS in dev:
+In `vite.config.ts`, proxy `/api/*` to the backend and rewrite to strip the `/api` prefix — backend routes start with `/sessions`, `/documents`, `/health`, not `/api/...`:
 ```typescript
 server: {
   proxy: {
-    '/api': 'http://localhost:5000'
+    '/api': {
+      target: 'http://localhost:5000',
+      rewrite: (path) => path.replace(/^\/api/, '')
+    }
   }
 }
 ```

@@ -13,7 +13,7 @@ All endpoints in Phase 4 are pure CRUD with no complex business logic, so they a
 
 ### 4.1 — List all sessions (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions
@@ -47,7 +47,7 @@ Ordered by `UpdatedAt DESC` — most recently active session appears at the top 
 
 ### 4.2 — Get single session with messages (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions/{sessionId}
@@ -81,7 +81,7 @@ app.MapGet("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext db)
 
 ### 4.3 — Rename a session (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 PATCH /sessions/{sessionId}
@@ -91,7 +91,7 @@ Body: { "title": "New Title" }
 ```csharp
 app.MapPatch("/sessions/{sessionId:guid}", async (
     Guid sessionId,
-    RenameSesionRequest request,
+    RenameSessionRequest request,
     AppDbContext db) =>
 {
     if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200)
@@ -107,12 +107,12 @@ app.MapPatch("/sessions/{sessionId:guid}", async (
     return Results.Ok(new { session.Id, session.Title, session.UpdatedAt });
 });
 
-public record RenameSesionRequest(string Title);
+public record RenameSessionRequest(string Title);
 ```
 
 ### 4.4 — Delete a session (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 DELETE /sessions/{sessionId}

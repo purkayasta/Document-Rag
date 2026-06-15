@@ -43,7 +43,7 @@ Caching (embedding cache + vector search result cache via `IDistributedCache`) i
 
 ### 3.2 — Vector search service (in Services project)
 
-Create `backend/Document-Rag.Services/Services/VectorSearchService.cs`. Search runs in two steps:
+Create `src/Backend/Document-Rag.Services/Services/VectorSearchService.cs`. Search runs in two steps:
 
 1. **Semantic tag expansion** — run `VECTOR_DISTANCE` on `DocumentTags.TagEmbedding` vs. the query embedding. If any tags match closely enough (distance < `TagMatchThreshold`, default 0.3), collect their `DocumentId`s as a pre-filter set.
 2. **Chunk similarity search** — run `VECTOR_DISTANCE` on `DocumentChunks`, scoped to the pre-filter set if one exists, otherwise global across all documents.
@@ -68,58 +68,73 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
 
     private async Task<List<Guid>> GetTagMatchedDocumentIdsAsync(float[] queryEmbedding, float threshold)
     {
-        // Each Document has a TagsEmbedding centroid — one row per document, much simpler than per-tag search
-        return await db.Documents
-            .FromSqlInterpolated($"""
-                SELECT TOP (10) d.*,
-                    VECTOR_DISTANCE('cosine', d.TagsEmbedding, CAST({queryEmbedding} AS VECTOR(768))) AS Distance
-                FROM Documents d
-                WHERE d.TagsEmbedding IS NOT NULL
-                ORDER BY Distance ASC
-                """)
-            .Where(d => d.Distance <= threshold)
-            .Select(d => d.Id)
+        // Use a keyless DTO to capture the computed Distance column — Document entity has no Distance property.
+        // Raw SQL returns Id + Distance; we filter in-process after the query.
+        var sql = $"""
+            SELECT d.Id,
+                CAST(VECTOR_DISTANCE('cosine', d.TagsEmbedding, CAST({queryEmbedding} AS VECTOR(768))) AS float) AS Distance
+            FROM Documents d
+            WHERE d.TagsEmbedding IS NOT NULL
+            ORDER BY Distance ASC
+            OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY
+            """;
+
+        return await db.Database
+            .SqlQueryRaw<TagDistanceRow>(sql)
+            .Where(r => r.Distance <= threshold)
+            .Select(r => r.Id)
             .ToListAsync();
     }
 
     private async Task<IReadOnlyList<ChunkSearchResult>> SearchChunksInDocumentsAsync(
         float[] queryEmbedding, List<Guid> documentIds, int topK)
     {
-        return await db.DocumentChunks
-            .FromSqlInterpolated($"""
-                SELECT TOP ({topK}) dc.*,
-                    VECTOR_DISTANCE('cosine', dc.Embedding, CAST({queryEmbedding} AS VECTOR(768))) AS Distance
+        // Serialize GUIDs as a proper JSON array for OPENJSON — raw string.Join would produce unquoted values
+        var json = System.Text.Json.JsonSerializer.Serialize(documentIds);
+
+        return await db.Database
+            .SqlQueryRaw<ChunkSearchResult>($"""
+                SELECT TOP ({topK})
+                    dc.Content,
+                    d.FileName,
+                    dc.ChunkIndex,
+                    CAST(VECTOR_DISTANCE('cosine', dc.Embedding, CAST({queryEmbedding} AS VECTOR(768))) AS float) AS Distance
                 FROM DocumentChunks dc
-                WHERE dc.DocumentId IN (SELECT value FROM OPENJSON({string.Join(",", documentIds)}))
+                JOIN Documents d ON d.Id = dc.DocumentId
+                WHERE dc.DocumentId IN (SELECT CAST(value AS uniqueidentifier) FROM OPENJSON('{json}'))
                 ORDER BY Distance ASC
                 """)
-            .Include(c => c.Document)
-            .Select(c => new ChunkSearchResult(c.Content, c.Document.FileName, c.ChunkIndex, c.Distance))
             .ToListAsync();
     }
 
     private async Task<IReadOnlyList<ChunkSearchResult>> SearchChunksGlobalAsync(
         float[] queryEmbedding, int topK)
     {
-        return await db.DocumentChunks
-            .FromSqlInterpolated($"""
-                SELECT TOP ({topK}) dc.*,
-                    VECTOR_DISTANCE('cosine', dc.Embedding, CAST({queryEmbedding} AS VECTOR(768))) AS Distance
+        return await db.Database
+            .SqlQueryRaw<ChunkSearchResult>($"""
+                SELECT TOP ({topK})
+                    dc.Content,
+                    d.FileName,
+                    dc.ChunkIndex,
+                    CAST(VECTOR_DISTANCE('cosine', dc.Embedding, CAST({queryEmbedding} AS VECTOR(768))) AS float) AS Distance
                 FROM DocumentChunks dc
+                JOIN Documents d ON d.Id = dc.DocumentId
                 ORDER BY Distance ASC
                 """)
-            .Include(c => c.Document)
-            .Select(c => new ChunkSearchResult(c.Content, c.Document.FileName, c.ChunkIndex, c.Distance))
             .ToListAsync();
     }
 }
 
-public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, double Distance);
+// Keyless DTO for the tag-distance query — not tracked by EF
+public record TagDistanceRow(Guid Id, float Distance);
+
+// Result type used by both chunk search methods and the prompt builder
+public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, float Distance);
 ```
 
 ### 3.3 — Dynamic prompt builder (in Services project)
 
-Create `backend/Document-Rag.Services/Services/PromptBuilder.cs`. The prompt is constructed at runtime based on retrieval quality and conversation state. Four dynamic decisions are made every call:
+Create `src/Backend/Document-Rag.Services/Services/PromptBuilder.cs`. The prompt is constructed at runtime based on retrieval quality and conversation state. Four dynamic decisions are made every call:
 
 1. **Relevance threshold filter** — chunks with `Distance > RelevanceThreshold` (default 0.5) are discarded before the prompt is built. Weak context confuses small models more than no context.
 2. **No-context short-circuit** — if zero chunks survive the filter, skip the LLM entirely and return a canned response. This saves GPU time and avoids the model inventing an answer.
@@ -223,39 +238,13 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions)
 }
 ```
 
-### 3.3a — No-context short-circuit in the chat endpoint (in API project)
+### 3.3a — No-context short-circuit
 
-When `PromptBuilder.Build()` returns `null`, skip the LLM entirely:
-
-```csharp
-var chatHistory = promptBuilder.Build(chunks, history, request.Content);
-
-if (chatHistory is null)
-{
-    // No relevant chunks found — respond without calling the LLM
-    var noContextMessage = new Message
-    {
-        SessionId = sessionId,
-        Role = "assistant",
-        Content = "I couldn't find relevant information in the uploaded documents to answer that question."
-    };
-    db.Messages.Add(noContextMessage);
-    await db.SaveChangesAsync();
-
-    var noContextEvent = $"data: {JsonSerializer.Serialize(new { type = "done", messageId = noContextMessage.Id, noContext = true })}\n\n";
-    await response.WriteAsync(noContextEvent);
-    return Results.Empty;
-}
-
-// Chunks found — proceed with streaming LLM call
-await foreach (var token in chatService.GetStreamingChatMessageContentsAsync(chatHistory))
-{ ... }
-```
-```
+The null-check for `PromptBuilder.Build()` returning `null` is handled inline in the chat endpoint (task 3.4). See the full endpoint code there.
 
 ### 3.4 — Chat endpoint with SSE streaming (in API project)
 
-Create `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`. The endpoint calls services from the Services project to handle the RAG pipeline, then streams the response.
+Create `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`. The endpoint calls services from the Services project to handle the RAG pipeline, then streams the response.
 
 ```
 POST /sessions/{sessionId}/messages
@@ -298,13 +287,31 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
         .OrderBy(m => m.CreatedAt)
         .ToListAsync();
 
-    // 5. Build prompt
+    // 5. Build prompt — returns null when no relevant chunks survived the relevance threshold
     var chatHistory = promptBuilder.Build(chunks, history, request.Content);
 
-    // 6. Set SSE headers and stream
+    // 6. Set SSE headers
     response.Headers.ContentType = "text/event-stream";
     response.Headers.CacheControl = "no-cache";
     response.Headers.Connection = "keep-alive";
+
+    // No-context short-circuit — skip the LLM entirely, save a canned response
+    if (chatHistory is null)
+    {
+        var noContextMsg = new Message
+        {
+            SessionId = sessionId,
+            Role = "assistant",
+            Content = "I couldn't find relevant information in the uploaded documents to answer that question."
+        };
+        db.Messages.Add(noContextMsg);
+        await db.SaveChangesAsync();
+
+        var noContextEvent = $"data: {JsonSerializer.Serialize(new { type = "done", messageId = noContextMsg.Id, noContext = true })}\n\n";
+        await response.WriteAsync(noContextEvent);
+        await response.Body.FlushAsync();
+        return Results.Empty;
+    }
 
     var fullResponse = new StringBuilder();
 
@@ -379,7 +386,7 @@ private static async Task GenerateSessionTitleAsync(
 
 ### 3.6 — Session creation endpoint (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 POST /sessions
@@ -403,7 +410,7 @@ app.MapPost("/sessions", async (AppDbContext db) =>
 
 ### 3.7 — Get session messages endpoint (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`:
 
 ```
 GET /sessions/{sessionId}/messages
@@ -429,12 +436,18 @@ app.MapGet("/sessions/{sessionId:guid}/messages", async (Guid sessionId, AppDbCo
 
 ## Register Services in ServiceCollectionExtensions
 
-Add to `backend/Document-Rag.Services/ServiceCollectionExtensions.cs`:
+Add to `src/Backend/Document-Rag.Services/ServiceCollectionExtensions.cs`:
 
 ```csharp
 // Services — Phase 3
 services.AddScoped<VectorSearchService>();
 services.AddScoped<PromptBuilder>();
+```
+
+Also add `TagDistanceRow` as a keyless entity in `AppDbContext.OnModelCreating` so `db.Database.SqlQueryRaw<TagDistanceRow>` works:
+
+```csharp
+modelBuilder.Entity<TagDistanceRow>().HasNoKey();
 ```
 
 These are now available to any endpoint in the API project.

@@ -14,6 +14,7 @@ A local RAG (Retrieval-Augmented Generation) system where users upload documents
 | Frontend | React 19 + Vite | Requested |
 | Database | SQL Server 2025 (Docker) | Native `VECTOR` type, DiskANN index, native `json` type — no separate vector DB needed |
 | ORM | EF Core 10 | First-class SQL Server 2025 support; `UseCompatibilityLevel(170)` unlocks native `json` and `vector` types |
+| Migrations | DbUp | Plain SQL scripts embedded in a dedicated console project; run automatically as a Docker service on every `docker-compose up` |
 | AI Orchestration | Microsoft Semantic Kernel | Native Ollama connector — handles embeddings + streaming chat; swap provider without changing business logic |
 | Embeddings | Ollama — `nomic-embed-text` (768 dims) | Local, fast, strong English retrieval quality (~500MB VRAM) |
 | LLM | Ollama — `phi4-mini` | ~2.3GB VRAM (Q4); Microsoft-built for precise instruction following — critical for RAG accuracy |
@@ -88,9 +89,12 @@ docker-compose up
   │     volume:   sqlserver_data → /var/opt/mssql  (persistent)
   │     port:     1433:1433
   │     health:   sqlcmd SELECT 1 every 10s
-  └── api         .NET 10, built from backend/Document-Rag.Api/Dockerfile
+  ├── migrator    DbUp console app — runs embedded SQL scripts, exits 0 on success
+  │     depends:  sqlserver (waits for healthy)
+  │     restart:  on-failure (retries if SQL Server not yet accepting connections)
+  └── api         .NET 10, built from src/Backend/Document-Rag.Api/Dockerfile
         port:     5000:8080
-        depends:  sqlserver (waits for healthy)
+        depends:  migrator (waits for service_completed_successfully)
         env:      ConnectionStrings, Ollama__BaseUrl=http://host.docker.internal:11434
 ```
 
@@ -294,52 +298,60 @@ Both caches are invalidated (via a version token bump) on every document upload 
 Document-Rag/
 ├── Plan/
 ├── docker-compose.yml
-├── backend/
-│   ├── Document-Rag.Services/          ← Core business logic (reusable)
-│   │   ├── Services/
-│   │   │   ├── Converters/
-│   │   │   │   ├── IDocumentConverter.cs
-│   │   │   │   ├── PdfConverter.cs
-│   │   │   │   ├── DocxConverter.cs
-│   │   │   │   ├── PlainTextConverter.cs
-│   │   │   │   └── MarkdownConverter.cs
-│   │   │   ├── DocumentConverterService.cs
-│   │   │   ├── ChunkingService.cs
-│   │   │   ├── TagGenerationService.cs
-│   │   │   ├── DocumentIngestionService.cs
-│   │   │   ├── VectorSearchService.cs
-│   │   │   ├── SessionService.cs
-│   │   │   ├── ChatService.cs
-│   │   │   ├── PromptBuilder.cs
-│   │   │   └── FileStorageService.cs
-│   │   ├── Models/
-│   │   │   ├── Document.cs
-│   │   │   ├── DocumentChunk.cs
-│   │   │   ├── Session.cs
-│   │   │   └── Message.cs
-│   │   ├── Options/
-│   │   │   ├── OllamaOptions.cs
-│   │   │   ├── FileStorageOptions.cs
-│   │   │   └── RagOptions.cs
-│   │   ├── Infrastructure/
-│   │   │   └── AppDbContext.cs
-│   │   └── ServiceCollectionExtensions.cs   ← DI registration
-│   │
-│   └── Document-Rag.Api/               ← HTTP API only
-│       ├── Endpoints/
-│       │   ├── DocumentEndpoints.cs
-│       │   ├── SessionEndpoints.cs
-│       │   └── HealthEndpoints.cs
-│       ├── Dockerfile
-│       └── Program.cs
-│
-└── frontend/
-    └── document-rag-ui/
-        ├── src/
-        │   ├── components/
-        │   ├── pages/
-        │   └── api/
-        └── vite.config.ts
+└── src/
+    ├── Backend/
+    │   ├── Document-Rag.Migrator/          ← DbUp console app — runs SQL scripts on startup
+    │   │   ├── Scripts/
+    │   │   │   ├── Tables/
+    │   │   │   │   └── 0001_InitialSchema.sql
+    │   │   │   └── Indexes/
+    │   │   │       └── 0002_Indexes.sql
+    │   │   ├── Dockerfile
+    │   │   └── Program.cs
+    │   │
+    │   ├── Document-Rag.Services/          ← Core business logic (reusable)
+    │   │   ├── Services/
+    │   │   │   ├── Converters/
+    │   │   │   │   ├── IDocumentConverter.cs
+    │   │   │   │   ├── PdfConverter.cs
+    │   │   │   │   ├── DocxConverter.cs
+    │   │   │   │   ├── PlainTextConverter.cs
+    │   │   │   │   └── MarkdownConverter.cs
+    │   │   │   ├── DocumentConverterService.cs
+    │   │   │   ├── ChunkingService.cs
+    │   │   │   ├── TagGenerationService.cs
+    │   │   │   ├── DocumentIngestionService.cs
+    │   │   │   ├── VectorSearchService.cs
+    │   │   │   ├── PromptBuilder.cs
+    │   │   │   └── FileStorageService.cs
+    │   │   ├── Models/
+    │   │   │   ├── Document.cs
+    │   │   │   ├── DocumentChunk.cs
+    │   │   │   ├── Session.cs
+    │   │   │   └── Message.cs
+    │   │   ├── Options/
+    │   │   │   ├── OllamaOptions.cs
+    │   │   │   ├── FileStorageOptions.cs
+    │   │   │   └── RagOptions.cs
+    │   │   ├── Infrastructure/
+    │   │   │   └── AppDbContext.cs
+    │   │   └── ServiceCollectionExtensions.cs   ← DI registration
+    │   │
+    │   └── Document-Rag.Api/               ← HTTP API only
+    │       ├── Endpoints/
+    │       │   ├── DocumentEndpoints.cs
+    │       │   ├── SessionEndpoints.cs
+    │       │   └── HealthEndpoints.cs
+    │       ├── Dockerfile
+    │       └── Program.cs
+    │
+    └── Frontend/
+        └── document-rag-ui/
+            ├── src/
+            │   ├── components/
+            │   ├── pages/
+            │   └── api/
+            └── vite.config.ts
 ```
 
 **Why separate projects?**

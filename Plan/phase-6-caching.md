@@ -30,7 +30,7 @@ Nothing else in the codebase changes — all code depends on `IDistributedCache`
 
 ## Shared cache helper (in Services project)
 
-Create `backend/Document-Rag.Services/Infrastructure/DistributedCacheExtensions.cs`. `IDistributedCache` works with raw `byte[]`. This extension keeps callers clean:
+Create `src/Backend/Document-Rag.Services/Infrastructure/DistributedCacheExtensions.cs`. `IDistributedCache` works with raw `byte[]`. This extension keeps callers clean:
 
 ```csharp
 namespace Document_Rag.Services.Infrastructure;
@@ -62,7 +62,7 @@ public static class DistributedCacheExtensions
 
 ## Cache layer 1 — Embedding cache (in Services project)
 
-Create `backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs`.
+Create `src/Backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs`.
 
 **What:** The `float[]` embedding for a given piece of text.
 **Why it's safe:** Embeddings are deterministic — the same text always produces the same vector from the same model.
@@ -73,7 +73,7 @@ Create `backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs`.
 namespace Document_Rag.Services.Infrastructure;
 
 using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.SemanticKernel.TextToImage;
+using Microsoft.SemanticKernel.Embeddings;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -107,7 +107,7 @@ Replace the direct `embeddingService.GenerateEmbeddingAsync(...)` call in the Ph
 
 ## Cache layer 2 — Vector search result cache (in Services project)
 
-Create `backend/Document-Rag.Services/Infrastructure/SearchCacheHelper.cs`.
+Create `src/Backend/Document-Rag.Services/Infrastructure/SearchCacheHelper.cs`.
 
 **What:** The top-K chunk results for a given query embedding.
 **Why it's safe:** Same embedding + same document set = same results.
@@ -157,7 +157,7 @@ public static class SearchCacheHelper
 
 ### Updated VectorSearchService (in Services project)
 
-Update `backend/Document-Rag.Services/Services/VectorSearchService.cs` to accept `IDistributedCache`:
+Update `src/Backend/Document-Rag.Services/Services/VectorSearchService.cs` to accept `IDistributedCache`:
 
 ```csharp
 public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOptions<RagOptions> ragOptions)

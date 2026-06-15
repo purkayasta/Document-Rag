@@ -20,7 +20,7 @@ Markdig is not needed for conversion — we only need it if we parse markdown st
 
 ## Architecture Notes
 
-All services in this phase go in `Document-Rag.Services/Services/`. The API project registers them via `ServiceCollectionExtensions` (Phase 1) and only contains endpoint handlers that call these services.
+All services in this phase go in `src/Backend/Document-Rag.Services/Services/`. The API project registers them via `ServiceCollectionExtensions` (Phase 1) and only contains endpoint handlers that call these services.
 
 ---
 
@@ -28,7 +28,7 @@ All services in this phase go in `Document-Rag.Services/Services/`. The API proj
 
 ### 2.1 — Content hash utility (in Services project)
 
-Create `backend/Document-Rag.Services/Services/Helpers/FileHasher.cs`:
+Create `src/Backend/Document-Rag.Services/Services/Helpers/FileHasher.cs`:
 
 ```csharp
 public static class FileHasher
@@ -47,7 +47,7 @@ Called before any conversion work. If `Documents.ContentHash` already contains t
 
 ### 2.2 — Document converter service (in Services project)
 
-Create interfaces and implementations in `backend/Document-Rag.Services/Services/Converters/`:
+Create interfaces and implementations in `src/Backend/Document-Rag.Services/Services/Converters/`:
 
 Interface:
 ```csharp
@@ -80,7 +80,7 @@ Register all four in DI as `IEnumerable<IDocumentConverter>`. Create a `Document
 
 ### 2.3 — Chunking service (in Services project)
 
-Create `backend/Document-Rag.Services/Services/ChunkingService.cs`:
+Create `src/Backend/Document-Rag.Services/Services/ChunkingService.cs`:
 
 ```csharp
 public interface IChunkingService
@@ -117,7 +117,7 @@ Process chunks in batches of 5 to avoid overwhelming Ollama during large documen
 
 ### 2.5 — File storage service (in Services project)
 
-Create `backend/Document-Rag.Services/Services/FileStorageService.cs`:
+Create `src/Backend/Document-Rag.Services/Services/FileStorageService.cs`:
 
 ```csharp
 public interface IFileStorageService
@@ -133,7 +133,7 @@ public interface IFileStorageService
 
 ### 2.6 — Document ingestion orchestrator (in Services project)
 
-Create `backend/Document-Rag.Services/Services/DocumentIngestionService.cs`. This is the core business logic that orchestrates all the above services.
+Create `src/Backend/Document-Rag.Services/Services/DocumentIngestionService.cs`. This is the core business logic that orchestrates all the above services.
 
 Three upload scenarios and how each is handled:
 
@@ -223,7 +223,7 @@ public class DocumentIngestionService(
 
 ### 2.7 — Tag generation service (in Services project)
 
-Create `backend/Document-Rag.Services/Services/TagGenerationService.cs`. After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `json` column directly on the `Document` row (SQL Server 2025 native `json` type, not `NVARCHAR(MAX)`). A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
+Create `src/Backend/Document-Rag.Services/Services/TagGenerationService.cs`. After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `json` column directly on the `Document` row (SQL Server 2025 native `json` type, not `NVARCHAR(MAX)`). A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
 
 No separate table. EF Core 10 with `UseCompatibilityLevel(170)` maps `List<string>` to the native `json` column type automatically — the database engine validates JSON on every write, so malformed payloads are rejected at the DB level without any application-side validation.
 
@@ -298,7 +298,7 @@ Tags are non-critical — if tag generation fails, log a warning and continue. T
 
 ### 2.8 — Upload endpoint (in API project)
 
-Create `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`. The endpoint is thin — it just calls `DocumentIngestionService` (from Services project) and formats the HTTP response.
+Create `src/Backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`. The endpoint is thin — it just calls `DocumentIngestionService` (from Services project) and formats the HTTP response.
 
 ```
 POST /documents/upload
@@ -307,6 +307,11 @@ Body: file (IFormFile)
 ```
 
 No query parameters needed. Same filename → always replaces. Same content → 409.
+
+**Required in `Program.cs`:** ASP.NET Core's default Kestrel body size limit is 30 MB. Add this before `builder.Build()` so 50 MB uploads are not rejected with 413:
+```csharp
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 52_428_800); // 50 MB
+```
 
 ```csharp
 app.MapPost("/documents/upload", async (
@@ -352,7 +357,7 @@ Response (201 Created):
 
 ### 2.9 — List documents endpoint (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
 
 ```
 GET /documents
@@ -367,7 +372,7 @@ app.MapGet("/documents", async (AppDbContext db) =>
             d.Id,
             d.FileName,
             ChunkCount = d.Chunks.Count(),
-            Tags = d.Tags.Select(t => t.Tag).ToList(),
+            d.Tags,
             d.CreatedAt
         })
         .OrderByDescending(d => d.CreatedAt)
@@ -379,7 +384,7 @@ app.MapGet("/documents", async (AppDbContext db) =>
 
 ### 2.10 — Delete document endpoint (in API project)
 
-Add to `backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
+Add to `src/Backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`:
 
 ```
 DELETE /documents/{id}
@@ -412,7 +417,7 @@ Note: `db.Documents.Remove(doc)` is all that's needed — the `ON DELETE CASCADE
 
 ## Register Services in ServiceCollectionExtensions
 
-Add to `backend/Document-Rag.Services/ServiceCollectionExtensions.cs` (in the `AddApplicationServices` method):
+Add to `src/Backend/Document-Rag.Services/ServiceCollectionExtensions.cs` (in the `AddApplicationServices` method):
 
 ```csharp
 // Services — Phase 2

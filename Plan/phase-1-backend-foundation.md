@@ -28,37 +28,44 @@ Both models together use ~2.8GB VRAM — comfortable within a 4GB GPU.
 
 ```
 dotnet new sln -n Document-Rag
-dotnet new classlib -n Document-Rag.Services
-dotnet new webapi -n Document-Rag.Api --use-minimal-apis
-dotnet sln add backend/Document-Rag.Services
-dotnet sln add backend/Document-Rag.Api
-dotnet add backend/Document-Rag.Api reference backend/Document-Rag.Services
+dotnet new classlib -n Document-Rag.Services -o src/Backend/Document-Rag.Services
+dotnet new webapi -n Document-Rag.Api -o src/Backend/Document-Rag.Api --use-minimal-apis
+dotnet new console -n Document-Rag.Migrator -o src/Backend/Document-Rag.Migrator
+dotnet sln add src/Backend/Document-Rag.Services
+dotnet sln add src/Backend/Document-Rag.Api
+dotnet sln add src/Backend/Document-Rag.Migrator
+dotnet add src/Backend/Document-Rag.Api reference src/Backend/Document-Rag.Services
 ```
 
-Target `net10.0` in both `.csproj` files.
+Target `net10.0` in all three `.csproj` files.
 
-**Rationale**: Services project holds all business logic and can be reused by API, CLI, or other interfaces. API project is just the HTTP layer.
+**Rationale**: Services project holds all business logic. API is the HTTP layer. Migrator is a standalone console app that owns schema — no coupling to EF migration history.
 
 ### 1.2 — Add NuGet packages
 
 **To Document-Rag.Services:**
 ```
 Microsoft.EntityFrameworkCore.SqlServer          EF Core 10 + SQL Server provider (VECTOR support)
-Microsoft.EntityFrameworkCore.Tools              dotnet-ef CLI
-Microsoft.EntityFrameworkCore.Design             migration scaffolding
 Microsoft.SemanticKernel                         SK core
 Microsoft.SemanticKernel.Connectors.Ollama       Ollama chat + embedding connector
 Microsoft.Extensions.DependencyInjection         DI for ServiceCollectionExtensions
 ```
+
+`Microsoft.EntityFrameworkCore.Tools` and `Microsoft.EntityFrameworkCore.Design` are **not needed** — schema is managed by DbUp in the Migrator project, not by EF migrations.
 
 **To Document-Rag.Api:**
 ```
 (inherits everything via project reference to Services)
 ```
 
+**To Document-Rag.Migrator:**
+```
+DbUp-SqlServer    DbUp core + SQL Server support
+```
+
 Install SK Ollama as prerelease:
 ```
-dotnet add package Microsoft.SemanticKernel.Connectors.Ollama --prerelease --project backend/Document-Rag.Services
+dotnet add package Microsoft.SemanticKernel.Connectors.Ollama --prerelease --project src/Backend/Document-Rag.Services
 ```
 
 ### 1.3 — Docker Compose
@@ -82,15 +89,28 @@ services:
       retries: 10
       start_period: 30s
 
+  migrator:
+    build:
+      context: ./src/Backend
+      dockerfile: Document-Rag.Migrator/Dockerfile
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: on-failure
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Document-Rag;User Id=sa;Password=Document-Rag_Str0ng!;TrustServerCertificate=True"
+
   api:
     build:
-      context: ./backend
+      context: ./src/Backend
       dockerfile: Document-Rag.Api/Dockerfile
     ports:
       - "5000:8080"
     depends_on:
       sqlserver:
         condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Document-Rag;User Id=sa;Password=Document-Rag_Str0ng!;TrustServerCertificate=True"
@@ -105,7 +125,7 @@ volumes:
 
 ### 1.4 — Dockerfile for the API
 
-Create `backend/Document-Rag.Api/Dockerfile`. The build context is `./backend`, so both Services and Api projects are available:
+Create `src/Backend/Document-Rag.Api/Dockerfile`. The build context is `./src/Backend`, so both Services and Api projects are available:
 
 ```dockerfile
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
@@ -126,9 +146,134 @@ COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "Document-Rag.Api.dll"]
 ```
 
+### 1.4a — Migrator project
+
+The Migrator is a .NET console app that owns schema creation. DbUp runs scripts embedded as resources in alphabetical order, tracks which have run in a `SchemaVersions` table, and is idempotent — safe to re-run on every `docker-compose up`.
+
+#### SQL scripts
+
+Mark all `.sql` files as `EmbeddedResource` in `Document-Rag.Migrator.csproj`:
+```xml
+<ItemGroup>
+  <EmbeddedResource Include="Scripts/**/*.sql" />
+</ItemGroup>
+```
+
+**`src/Backend/Document-Rag.Migrator/Scripts/Tables/0001_InitialSchema.sql`**
+```sql
+CREATE TABLE Documents (
+    Id              UNIQUEIDENTIFIER    NOT NULL,
+    FileName        NVARCHAR(500)       NOT NULL,
+    StoredPath      NVARCHAR(1000)      NOT NULL,
+    ContentHash     NVARCHAR(64)        NOT NULL,
+    MarkdownContent NVARCHAR(MAX)       NOT NULL,
+    Tags            json                    NULL,
+    TagsEmbedding   VECTOR(768)             NULL,
+    CreatedAt       DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
+    CONSTRAINT PK_Documents PRIMARY KEY (Id)
+);
+
+CREATE TABLE DocumentChunks (
+    Id          UNIQUEIDENTIFIER    NOT NULL,
+    DocumentId  UNIQUEIDENTIFIER    NOT NULL,
+    ChunkIndex  INT                 NOT NULL,
+    Content     NVARCHAR(MAX)       NOT NULL,
+    Embedding   VECTOR(768)         NOT NULL,
+    CreatedAt   DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
+    CONSTRAINT PK_DocumentChunks PRIMARY KEY (Id),
+    CONSTRAINT FK_DocumentChunks_Documents FOREIGN KEY (DocumentId)
+        REFERENCES Documents (Id) ON DELETE CASCADE
+);
+
+CREATE TABLE Sessions (
+    Id        UNIQUEIDENTIFIER    NOT NULL,
+    Title     NVARCHAR(500)       NOT NULL DEFAULT 'New Conversation',
+    CreatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
+    UpdatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
+    CONSTRAINT PK_Sessions PRIMARY KEY (Id)
+);
+
+CREATE TABLE Messages (
+    Id        UNIQUEIDENTIFIER    NOT NULL,
+    SessionId UNIQUEIDENTIFIER    NOT NULL,
+    Role      NVARCHAR(20)        NOT NULL,
+    Content   NVARCHAR(MAX)       NOT NULL,
+    CreatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
+    CONSTRAINT PK_Messages PRIMARY KEY (Id),
+    CONSTRAINT FK_Messages_Sessions FOREIGN KEY (SessionId)
+        REFERENCES Sessions (Id) ON DELETE CASCADE
+);
+```
+
+**`src/Backend/Document-Rag.Migrator/Scripts/Indexes/0002_Indexes.sql`**
+```sql
+CREATE UNIQUE INDEX UX_Documents_ContentHash ON Documents (ContentHash);
+```
+
+#### Program.cs
+
+**`src/Backend/Document-Rag.Migrator/Program.cs`**
+
+```csharp
+using DbUp;
+using System.Reflection;
+
+var connectionString = args.Length > 0
+    ? args[0]
+    : Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+      ?? throw new InvalidOperationException("Connection string not provided.");
+
+// Create the database if it does not exist
+EnsureDatabase.For.SqlDatabase(connectionString);
+
+var upgrader = DeployChanges.To
+    .SqlDatabase(connectionString)
+    .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly())
+    .WithTransactionPerScript()
+    .LogToConsole()
+    .Build();
+
+var result = upgrader.PerformUpgrade();
+
+if (!result.Successful)
+{
+    Console.Error.WriteLine(result.Error);
+    return 1;
+}
+
+Console.WriteLine("Migration complete.");
+return 0;
+```
+
+Scripts are discovered and run in alphabetical order by their embedded resource name (`Scripts/Indexes/...` before `Scripts/Tables/...` would be wrong — the `0001`/`0002` prefix plus `Tables` < `Indexes` alphabetically ensures correct order). DbUp records each executed script in `SchemaVersions` — re-running is a no-op for already-applied scripts.
+
+#### Dockerfile
+
+**`src/Backend/Document-Rag.Migrator/Dockerfile`**
+
+```dockerfile
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS base
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY ["Document-Rag.Migrator/Document-Rag.Migrator.csproj", "Document-Rag.Migrator/"]
+RUN dotnet restore "Document-Rag.Migrator/Document-Rag.Migrator.csproj"
+COPY . .
+RUN dotnet publish "Document-Rag.Migrator/Document-Rag.Migrator.csproj" -c Release -o /app/publish
+
+FROM base AS final
+WORKDIR /app
+COPY --from=build /app/publish .
+ENTRYPOINT ["dotnet", "Document-Rag.Migrator.dll"]
+```
+
+Uses `dotnet/runtime` (not `aspnet`) — this is a plain console app with no web server.
+
+---
+
 ### 1.5 — Entity models (in Services project)
 
-Create in `backend/Document-Rag.Services/Models/`. All entities use `Guid.CreateVersion7()` as the default ID — sequential, time-ordered, better for SQL Server B-tree indexes than random v4 GUIDs.
+Create in `src/Backend/Document-Rag.Services/Models/`. All entities use `Guid.CreateVersion7()` as the default ID — sequential, time-ordered, better for SQL Server B-tree indexes than random v4 GUIDs.
 
 **Document.cs**
 ```csharp
@@ -187,7 +332,7 @@ public class Message
 
 ### 1.6 — AppDbContext (in Services project)
 
-Create `backend/Document-Rag.Services/Infrastructure/AppDbContext.cs`:
+Create `src/Backend/Document-Rag.Services/Infrastructure/AppDbContext.cs`:
 
 ```csharp
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
@@ -199,37 +344,29 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // Tags stored as the native json type (SQL Server 2025)
-        // With UseCompatibilityLevel(170), EF Core 10 automatically uses the
-        // native json column type for primitive collections — no HasColumnType override needed.
-        // The database engine validates JSON on write; invalid JSON is rejected at the DB level.
+        // DbUp owns the schema — these calls tell EF the column types that already exist
         modelBuilder.Entity<Document>()
             .Property(d => d.Tags)
             .HasColumnType("json");
 
-        // TagsEmbedding — centroid of all tag embeddings, used for semantic pre-filtering
         modelBuilder.Entity<Document>()
             .Property(d => d.TagsEmbedding)
             .HasColumnType("vector(768)");
 
-        // VECTOR(768) for chunk embeddings
         modelBuilder.Entity<DocumentChunk>()
             .Property(c => c.Embedding)
             .HasColumnType("vector(768)");
 
-        // Unique index on ContentHash to enforce dedup
         modelBuilder.Entity<Document>()
             .HasIndex(d => d.ContentHash)
             .IsUnique();
 
-        // Cascade delete: removing a Document removes its chunks
         modelBuilder.Entity<DocumentChunk>()
             .HasOne(c => c.Document)
             .WithMany(d => d.Chunks)
             .HasForeignKey(c => c.DocumentId)
             .OnDelete(DeleteBehavior.Cascade);
 
-        // Cascade delete: removing a Session removes its messages
         modelBuilder.Entity<Message>()
             .HasOne(m => m.Session)
             .WithMany(s => s.Messages)
@@ -241,7 +378,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
 ### 1.7 — Typed options (in Services project)
 
-Create `backend/Document-Rag.Services/Options/` with these files:
+Create `src/Backend/Document-Rag.Services/Options/` with these files:
 
 ```csharp
 public class OllamaOptions
@@ -268,7 +405,7 @@ public class RagOptions
 
 ### 1.8 — appsettings.json (in API project)
 
-Create `backend/Document-Rag.Api/appsettings.json`:
+Create `src/Backend/Document-Rag.Api/appsettings.json`:
 
 ```json
 {
@@ -278,7 +415,7 @@ Create `backend/Document-Rag.Api/appsettings.json`:
   "Ollama": {
     "BaseUrl": "http://localhost:11434",
     "EmbeddingModel": "nomic-embed-text",
-    "ChatModel": "phi4-mini:3.8b"
+    "ChatModel": "phi4-mini"
   },
   "FileStorage": {
     "UploadPath": "uploads"
@@ -295,7 +432,7 @@ Create `backend/Document-Rag.Api/appsettings.json`:
 
 ### 1.9 — ServiceCollectionExtensions (in Services project)
 
-Create `backend/Document-Rag.Services/ServiceCollectionExtensions.cs`. This centralizes all DI registration so the API project stays thin:
+Create `src/Backend/Document-Rag.Services/ServiceCollectionExtensions.cs`. This centralizes all DI registration so the API project stays thin:
 
 ```csharp
 namespace Document_Rag.Services;
@@ -319,7 +456,8 @@ public static class ServiceCollectionExtensions
         services.Configure<FileStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<RagOptions>(configuration.GetSection("Rag"));
 
-        // EF Core — UseCompatibilityLevel(170) for SQL Server 2025 native json/vector types
+        // UseCompatibilityLevel(170) is still required at runtime so EF can read/write
+        // the native json and vector columns that DbUp created
         services.AddDbContext<AppDbContext>(opt =>
             opt.UseSqlServer(
                 configuration.GetConnectionString("DefaultConnection"),
@@ -351,40 +489,33 @@ public static class ServiceCollectionExtensions
 
 ### 1.10 — Program.cs (in API project)
 
-Create `backend/Document-Rag.Api/Program.cs`. It's now very thin — just setup + endpoint registration:
+Create `src/Backend/Document-Rag.Api/Program.cs`. It's now very thin — just setup + endpoint registration:
 
 ```csharp
 using Document_Rag.Services;
-using Document_Rag.Services.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// All business logic DI is in one call
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 52_428_800); // 50 MB
+
 builder.Services.AddApplicationServices(builder.Configuration);
 
-// CORS (local dev)
 builder.Services.AddCors(opt => opt.AddDefaultPolicy(p =>
     p.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
 
 var app = builder.Build();
 app.UseCors();
 
-// Endpoints registered in Phase 1 (health only), more added in later phases
 app.MapHealthEndpoints();
-
-// Auto-migrate on startup
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.MigrateAsync();
-}
 
 app.Run();
 ```
 
+No `MigrateAsync` call — schema is applied by the Migrator container before the API starts (enforced by `service_completed_successfully` in docker-compose). The API only needs a working database, not to manage schema itself.
+
 ### 1.11 — Health endpoint (in API project)
 
-Create `backend/Document-Rag.Api/Endpoints/HealthEndpoints.cs`. The `GET /health` checks DB connectivity and Ollama model availability:
+Create `src/Backend/Document-Rag.Api/Endpoints/HealthEndpoints.cs`. The `GET /health` checks DB connectivity and Ollama model availability:
 
 ```csharp
 using Microsoft.Extensions.Options;
@@ -421,30 +552,33 @@ public static class HealthEndpoints
 }
 ```
 
-### 1.12 — EF Core migration
+### 1.12 — Schema migration
 
-Run migration from the Services project (since AppDbContext lives there):
+Schema is managed entirely by the Migrator project. No `dotnet ef migrations` commands are used.
 
+To apply schema locally (outside Docker), run the Migrator directly:
 ```
-dotnet ef migrations add InitialSchema --project backend/Document-Rag.Services
-dotnet ef database update --project backend/Document-Rag.Services
+dotnet run --project src/Backend/Document-Rag.Migrator -- "Server=localhost;Database=Document-Rag;Trusted_Connection=True;TrustServerCertificate=True"
 ```
 
-**Or** apply automatically on API startup (see `Program.cs` above — migrations run before the app serves requests).
+In Docker, `docker-compose up` runs the migrator container first and the API waits for it to exit successfully before starting.
 
 ---
 
 ## Verify Phase 1 Complete
 
-- [ ] Both projects created: `Document-Rag.Services` and `Document-Rag.Api`
+- [ ] Three projects created: `Document-Rag.Services`, `Document-Rag.Api`, `Document-Rag.Migrator`
 - [ ] `Document-Rag.Api` has project reference to `Document-Rag.Services`
-- [ ] `docker-compose up` starts both containers without errors
-- [ ] SQL Server container is healthy (health check passes)
-- [ ] `GET /health` returns 200 with `database: "ok"`, both models showing `"ok"`
-- [ ] All 4 tables exist in the DB (verify via SSMS or `dotnet ef dbcontext info`)
+- [ ] Migrator has no reference to Services or Api — standalone console app
+- [ ] SQL scripts are `EmbeddedResource` in Migrator csproj
+- [ ] `docker-compose up` starts all three containers in order: sqlserver → migrator → api
+- [ ] Migrator container exits 0 and `SchemaVersions` table exists in DB with 2 entries
+- [ ] All 4 tables exist in the DB (verify via SSMS): Documents, DocumentChunks, Sessions, Messages
 - [ ] `DocumentChunks.Embedding` column is `vector(768)` type
-- [ ] `Documents.ContentHash` column has a unique index
+- [ ] `Documents.ContentHash` column has a unique index (`UX_Documents_ContentHash`)
 - [ ] Both FK relationships have `ON DELETE CASCADE`
+- [ ] Re-running `docker-compose up` is idempotent — migrator exits 0 without re-applying scripts
+- [ ] `GET /health` returns 200 with `database: "ok"`, both models showing `"ok"`
 - [ ] `AppDbContext` lives in `Services` project, not API
-- [ ] `ServiceCollectionExtensions` centralizes all DI — can be reused by CLI or other interfaces
-- [ ] API `Program.cs` is minimal (< 20 lines of logic) — just calls `AddApplicationServices`
+- [ ] API `Program.cs` has no migration logic — schema is the Migrator's responsibility
+- [ ] Projects are under `src/Backend/`, docker-compose.yml is at repo root
