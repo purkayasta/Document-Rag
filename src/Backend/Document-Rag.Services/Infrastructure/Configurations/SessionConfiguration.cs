@@ -10,7 +10,6 @@ public sealed class SessionConfiguration(string schema) : BaseEntityConfiguratio
 
     protected override void ConfigureEntity(EntityTypeBuilder<Session> builder)
     {
-        builder.Property(s => s.AgentThreadState).HasColumnType("jsonb");
         builder.HasMany(s => s.Messages)
             .WithOne(m => m.Session)
             .HasForeignKey(m => m.SessionId)

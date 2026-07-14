@@ -27,7 +27,6 @@ CREATE TABLE rag.DocumentChunk (
 CREATE TABLE rag.Session (
     Id                BIGINT          GENERATED ALWAYS AS IDENTITY,
     Title             VARCHAR(500)    NOT NULL DEFAULT 'New Conversation',
-    AgentThreadState  jsonb               NULL,
     CreatedAt         TIMESTAMPTZ     NOT NULL DEFAULT now(),
     UpdatedAt         TIMESTAMPTZ     NOT NULL DEFAULT now(),
     CONSTRAINT PK_Session PRIMARY KEY (Id)

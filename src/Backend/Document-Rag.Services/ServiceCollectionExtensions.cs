@@ -66,6 +66,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IFileStorageService, FileStorageService>();
         services.AddScoped<DocumentIngestionService>();
         services.AddScoped<TagGenerationService>();
+
+        // Services — Phase 3
+        services.AddScoped<VectorSearchService>();
+        services.AddSingleton<PromptBuilder>();   // stateless; StaticInstructions also read at agent-creation time above
         services.AddScoped<IEnumerable<IDocumentConverter>>(_ => new IDocumentConverter[]
         {
             new PdfConverter(),

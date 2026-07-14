@@ -15,5 +15,6 @@ app.UseCors();
 
 app.MapHealthEndpoints();
 app.MapDocumentEndpoints();
+app.MapSessionEndpoints();
 
 await app.RunAsync();

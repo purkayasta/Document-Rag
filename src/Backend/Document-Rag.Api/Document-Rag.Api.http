@@ -23,4 +23,20 @@ Accept: application/json
 ### Delete a document (cascades chunks + removes file)
 DELETE {{Document_Rag.Api_HostAddress}}/documents/1
 
+### Create a new conversation session — 201 Created
+POST {{Document_Rag.Api_HostAddress}}/sessions
+Accept: application/json
+
+### Ask a question — streams the answer back as SSE (data: {"type":"token",...} / {"type":"done",...})
+POST {{Document_Rag.Api_HostAddress}}/sessions/1/messages
+Content-Type: application/json
+
+{
+  "content": "What does the report say about Q3 revenue?"
+}
+
+### Load a conversation's messages
+GET {{Document_Rag.Api_HostAddress}}/sessions/1/messages
+Accept: application/json
+
 ###
