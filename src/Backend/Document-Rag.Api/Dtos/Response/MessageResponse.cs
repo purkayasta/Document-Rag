@@ -1,0 +1,5 @@
+using Document_Rag.Services.Models;
+
+namespace Document_Rag.Api.Dtos.Response;
+
+public record MessageResponse(long Id, MessageRole Role, string Content, DateTime CreatedAt);

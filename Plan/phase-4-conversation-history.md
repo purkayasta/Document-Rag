@@ -9,6 +9,13 @@ Everything below is pure CRUD over `Messages`/`Sessions` and is unaffected by th
 
 All endpoints in Phase 4 are pure CRUD with no complex business logic, so they all go in the API project. No new services needed in this phase.
 
+Request and response shapes are **not** declared inline in the endpoint files. They live as records under `src/Backend/Document-Rag.Api/Dtos/Request/` and `Dtos/Response/`:
+
+- Requests: `MessageRequest`, `RenameSessionRequest`
+- Responses: `CreateSessionResponse`, `SessionListItemResponse`, `SessionDetailResponse`, `MessageResponse`, `RenameSessionResponse`
+
+Endpoints project directly into these response records (EF Core constructor projection for the DB-backed queries), so the JSON contract is defined in one place instead of scattered anonymous objects.
+
 ---
 
 ## Sub-phases
@@ -125,11 +132,11 @@ app.MapPatch("/sessions/{sessionId:long}", async (
     session.Title = request.Title.Trim();
     await db.SaveChangesAsync();       // AppDbContext stamps UpdatedAt (session is now Modified)
 
-    return Results.Ok(new { session.Id, session.Title, session.UpdatedAt });
+    return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
 });
-
-public record RenameSessionRequest(string Title);
 ```
+
+`RenameSessionRequest` / `RenameSessionResponse` live under `Dtos/` (see Architecture).
 
 ### 4.2.2 — Delete a session (in API project)
 

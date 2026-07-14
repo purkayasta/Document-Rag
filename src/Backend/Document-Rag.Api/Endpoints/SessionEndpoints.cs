@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using Pgvector;
+using Document_Rag.Api.Dtos.Request;
+using Document_Rag.Api.Dtos.Response;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Models;
 using Document_Rag.Services.Options;
@@ -14,8 +16,6 @@ namespace Document_Rag.Api.Endpoints;
 
 public static class SessionEndpoints
 {
-    public record MessageRequest(string Content);
-
     public static void MapSessionEndpoints(this WebApplication app)
     {
         // POST /sessions — start a new conversation
@@ -25,7 +25,72 @@ public static class SessionEndpoints
             db.Sessions.Add(session);
             await db.SaveChangesAsync();
 
-            return Results.Created($"/sessions/{session.Id}", new { session.Id, session.Title, session.CreatedAt });
+            return Results.Created($"/sessions/{session.Id}", new CreateSessionResponse(session.Id, session.Title, session.CreatedAt));
+        });
+
+        // GET /sessions — sidebar list, newest-active-first with a preview
+        app.MapGet("/sessions", async (AppDbContext db) =>
+        {
+            var sessions = await db.Sessions
+                .OrderByDescending(s => s.UpdatedAt)
+                .Select(s => new SessionListItemResponse(
+                    s.Id,
+                    s.Title,
+                    s.CreatedAt,
+                    s.UpdatedAt,
+                    s.Messages.Count(),
+                    s.Messages
+                        .Where(m => m.Role == MessageRole.Assistant)
+                        .OrderByDescending(m => m.CreatedAt)
+                        .Select(m => m.Content.Substring(0, Math.Min(m.Content.Length, 80)))
+                        .FirstOrDefault()))
+                .ToListAsync();
+
+            return Results.Ok(sessions);
+        });
+
+        // GET /sessions/{id} — session + ordered messages
+        app.MapGet("/sessions/{sessionId:long}", async (long sessionId, AppDbContext db) =>
+        {
+            var session = await db.Sessions
+                .Include(s => s.Messages.OrderBy(m => m.CreatedAt))
+                .FirstOrDefaultAsync(s => s.Id == sessionId);
+
+            if (session is null) return Results.NotFound();
+
+            return Results.Ok(new SessionDetailResponse(
+                session.Id,
+                session.Title,
+                session.CreatedAt,
+                session.UpdatedAt,
+                session.Messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt))));
+        });
+
+        // PATCH /sessions/{id} — rename
+        app.MapPatch("/sessions/{sessionId:long}", async (long sessionId, RenameSessionRequest request, AppDbContext db) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200)
+                return Results.BadRequest("Title must be between 1 and 200 characters.");
+
+            var session = await db.Sessions.FindAsync(sessionId);
+            if (session is null) return Results.NotFound();
+
+            session.Title = request.Title.Trim();
+            await db.SaveChangesAsync();   // AppDbContext stamps UpdatedAt (session is now Modified)
+
+            return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
+        });
+
+        // DELETE /sessions/{id} — cascade deletes all Messages via FK
+        app.MapDelete("/sessions/{sessionId:long}", async (long sessionId, AppDbContext db) =>
+        {
+            var session = await db.Sessions.FindAsync(sessionId);
+            if (session is null) return Results.NotFound();
+
+            db.Sessions.Remove(session);
+            await db.SaveChangesAsync();
+
+            return Results.NoContent();
         });
 
         // GET /sessions/{id}/messages — load a conversation
@@ -37,7 +102,7 @@ public static class SessionEndpoints
             var messages = await db.Messages
                 .Where(m => m.SessionId == sessionId)
                 .OrderBy(m => m.CreatedAt)
-                .Select(m => new { m.Id, m.Role, m.Content, m.CreatedAt })
+                .Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt))
                 .ToListAsync();
 
             return Results.Ok(messages);

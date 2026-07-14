@@ -39,4 +39,23 @@ Content-Type: application/json
 GET {{Document_Rag.Api_HostAddress}}/sessions/1/messages
 Accept: application/json
 
+### List all sessions (sidebar) — newest-active-first with preview
+GET {{Document_Rag.Api_HostAddress}}/sessions
+Accept: application/json
+
+### Get a single session with all its messages
+GET {{Document_Rag.Api_HostAddress}}/sessions/1
+Accept: application/json
+
+### Rename a session
+PATCH {{Document_Rag.Api_HostAddress}}/sessions/1
+Content-Type: application/json
+
+{
+  "title": "Q3 revenue discussion"
+}
+
+### Delete a session (cascades messages)
+DELETE {{Document_Rag.Api_HostAddress}}/sessions/1
+
 ###
