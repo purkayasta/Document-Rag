@@ -1,7 +1,7 @@
 # Phase 3 — RAG Query Pipeline
 
 ## Goal
-A working `POST /sessions/{id}/messages` endpoint that embeds the user question, retrieves relevant chunks via SQL Server 2025 vector search, builds a prompt, and streams the LLM response token-by-token back to the client using SSE — all via Microsoft.Extensions.AI + Ollama.
+A working `POST /sessions/{id}/messages` endpoint that embeds the user question, retrieves relevant chunks via pgvector similarity search, builds per-turn context, and streams the response token-by-token back to the client using SSE — via Microsoft.Extensions.AI + Microsoft Agent Framework (MAF) + Ollama.
 
 ## Architecture
 
@@ -16,9 +16,12 @@ A working `POST /sessions/{id}/messages` endpoint that embeds the user question,
 Ollama (phi4-mini)
   │  streams NDJSON lines: {"message":{"content":"The"},"done":false}
   │
-OllamaSharp (IChatClient)
+OllamaChatClient (IChatClient)
   │  wraps NDJSON in IAsyncEnumerable<ChatResponseUpdate>
-  │  yields one ChatResponseUpdate per token chunk
+  │
+MAF ChatClientAgent (wraps the same IChatClient)
+  │  yields IAsyncEnumerable<AgentRunResponseUpdate> from RunStreamingAsync(...)
+  │  AgentThread accumulates the turn into conversation state
   │
 .NET Minimal API endpoint
   │  sets Content-Type: text/event-stream
@@ -35,41 +38,39 @@ No polling, no full-response wait. The user sees the answer build word-by-word.
 
 ## Sub-phases
 
-The query pipeline, gated by a SQL-translation smoke test before any real code depends on it.
+The query pipeline, gated by smoke tests before any real code depends on the two riskiest assumptions: pgvector's LINQ translation, and how MAF's `AgentThread` actually behaves.
 
 | Sub-phase | Delivers | Depends on |
 |---|---|---|
-| **3.1 Prep & vector-query smoke test** | confirmed `EF.Functions.VectorDistance` SQL | Phase 1, Phase 2 (some embedded chunks) |
+| **3.1 Prep & smoke tests** | confirmed pgvector `CosineDistance` SQL + confirmed `AgentThread` persistence/context mechanics | Phase 1, Phase 2 (some embedded chunks) |
 | **3.2 Vector search** | `VectorSearchService` (tag pre-filter + chunk search) | 3.1 |
-| **3.3 Prompt builder** | `PromptBuilder` (filter, framing, no-context short-circuit) | 3.2 |
-| **3.4 Chat SSE endpoint & auto-title** | `POST /sessions/{id}/messages` streaming + title helper | 3.2, 3.3 |
+| **3.3 Prompt builder** | `PromptBuilder` (filter, framing, no-context short-circuit, static instructions) | 3.2 |
+| **3.4 Chat SSE endpoint & auto-title** | `POST /sessions/{id}/messages` streaming via MAF + title helper | 3.2, 3.3 |
 | **3.5 Session create & read** | `POST /sessions`, `GET /sessions/{id}/messages` | Phase 1 |
 | **3.6 Service registration** | DI wiring | 3.2, 3.3 |
 
 ---
 
-## Sub-phase 3.1 — Prep & vector-query smoke test
+## Sub-phase 3.1 — Prep & smoke tests
 
-> **Delivers:** confidence that the vector LINQ translates to valid T-SQL. · **Depends on:** Phase 1 + a few embedded chunks from Phase 2. · **Checkpoint:** the probe prints `VECTOR_DISTANCE('cosine', …, @param)` and returns rows nearest-first.
+> **Delivers:** confidence that (a) the vector LINQ translates to valid SQL and (b) MAF's `AgentThread` behaves the way the rest of this phase assumes. · **Depends on:** Phase 1 + a few embedded chunks from Phase 2. · **Checkpoint:** both smoke tests pass before `VectorSearchService`, `PromptBuilder`, or the SSE endpoint are built on top of them.
 
 ### 3.1.1 — Note on caching
 
-Caching (embedding cache + vector search result cache via `IDistributedCache`) is planned but implemented in **Phase 7**. In this phase the RAG pipeline calls Ollama and SQL Server directly on every request. This keeps Phase 3 focused and testable; caching is layered on top once the full pipeline is working end-to-end.
+Caching (embedding cache + vector search result cache via `IDistributedCache`) is planned but implemented in **Phase 7**. In this phase the RAG pipeline calls Ollama and Postgres directly on every request. This keeps Phase 3 focused and testable; caching is layered on top once the full pipeline is working end-to-end.
 
-### 3.1.2 — Confirm the vector query SQL first (do this before anything else)
+### 3.1.2 — Confirm the vector query SQL first
 
-The single riskiest assumption in this phase is that `EF.Functions.VectorDistance` translates to valid T-SQL and that a `SqlVector<float>` binds as a parameter. Confirm it in isolation **before** building `PromptBuilder` and the SSE endpoint on top — otherwise a translation bug surfaces buried inside a streaming endpoint where it is far harder to diagnose.
+The riskiest assumption is that `Pgvector.EntityFrameworkCore`'s `.CosineDistance()` translates to valid SQL using pgvector's `<=>` operator, and that a `Pgvector.Vector` binds as a parameter. Confirm it in isolation **before** building `VectorSearchService` on top — otherwise a translation bug surfaces buried inside a streaming endpoint where it is far harder to diagnose.
 
-**Option A — inspect the SQL without touching the DB** (`ToQueryString()`):
 ```csharp
-var probe = new float[768];                       // any 768-length vector
-var queryVector = new SqlVector<float>(probe);
+var probe = new Vector(new float[768]);   // any 768-length vector
 
 var sql = db.DocumentChunks
     .Select(c => new
     {
         c.Content,
-        Distance = EF.Functions.VectorDistance("cosine", c.Embedding, queryVector)
+        Distance = c.Embedding.CosineDistance(probe)
     })
     .OrderBy(r => r.Distance)
     .Take(5)
@@ -78,25 +79,32 @@ var sql = db.DocumentChunks
 Console.WriteLine(sql);
 ```
 
-**Option B — log every statement at runtime** by enabling EF query logging in `AddDbContext` (Development only):
-```csharp
-opt.UseSqlServer(connectionString, sqlOpts => sqlOpts.UseCompatibilityLevel(170))
-   .LogTo(Console.WriteLine, LogLevel.Information)   // logs generated SQL
-   .EnableSensitiveDataLogging();                    // also shows the bound @queryVector value — DEV ONLY
-```
-
 **What to confirm:**
-- The query compiles — no `"could not be translated"` exception. If it throws, the installed EF Core 10 SQL Server provider may expose the function under a different name/signature (or need a feature flag) — fix it **here**, in a 10-line probe, before the rest of the phase depends on it.
-- Generated SQL contains `VECTOR_DISTANCE('cosine', [c].[Embedding], @__queryVector_0)` plus `ORDER BY` and `TOP(5)` — and the vector rides as a **parameter**, not an inlined literal.
-- Run it against a DB seeded with a few embedded chunks → rows come back ordered nearest-first (smallest distance). A quick way to seed: upload one document via the Phase 2 endpoint, then run the probe.
+- The query compiles — no `"could not be translated"` exception.
+- Generated SQL contains `[c].[Embedding] <=> @__probe_0` (or equivalent) plus `ORDER BY` and `LIMIT 5` — and the vector rides as a **parameter**, not an inlined literal.
+- Run it against a DB seeded with a few embedded chunks (upload one document via the Phase 2 endpoint) → rows come back ordered nearest-first (smallest distance).
+- Confirm the HNSW index (`IX_DocumentChunks_Embedding`, Phase 1) is actually used — `EXPLAIN ANALYZE` the equivalent raw SQL and look for `Index Scan using ix_documentchunks_embedding` rather than a sequential scan.
 
-Once this one query is confirmed, the remaining Phase 3 work (tag pre-filter, prompt builder, SSE) is plain application code with no further DB-translation risk.
+### 3.1.3 — Confirm MAF `AgentThread` persistence mechanics
+
+The second risky assumption: that a MAF `AgentThread` can be serialized after a turn, stored in `Sessions.AgentThreadState` (jsonb), and deserialized back into a working thread on the next request — and that per-turn RAG context (the confidence framing + retrieved chunks, which change every turn) can be supplied **without** being baked permanently into the thread's persisted history, where it would silently accumulate and eventually blow the context window with stale, previously-retrieved chunks.
+
+Before building sub-phase 3.4 on top of this, write a throwaway console probe:
+1. Create an agent (`chatClient.CreateAIAgent(instructions: "...")`), get a new thread, run one turn with some extra per-call context (however the installed MAF version exposes it — e.g. an additional `ChatMessage` passed alongside the user message, or a dedicated options parameter).
+2. Serialize the thread, print the JSON, deserialize it into a new `AgentThread`, run a second turn.
+3. Inspect what actually reached the model on turn 2: did the per-call context from turn 1 reappear? If MAF persists everything passed into `RunStreamingAsync` verbatim, then passing chunks as an extra message will leak turn 1's retrieved chunks into turn 2's history, growing unbounded turn over turn.
+
+**Two possible outcomes, and what to do for each:**
+- **MAF treats per-call extra context as ephemeral** (not written into the persisted thread, only used for that one generation) — this is the desired behavior; proceed with 3.2–3.4 as designed below.
+- **MAF persists everything verbatim** — do not fight the framework. Fall back to reconstructing a fresh `AgentThread` each turn from the `Messages` table (same source of truth as before), passing only the plain prior user/assistant turns into it, and treat `Sessions.AgentThreadState` as unused (remove the column). The RAG context is still injected per-turn as before; you lose only the "framework replays history for you" convenience, not the streaming/middleware benefits of `ChatClientAgent`.
+
+Document which outcome applies once confirmed — this determines whether 3.4's endpoint reads `Sessions.AgentThreadState` at all.
 
 ---
 
 ## Sub-phase 3.2 — Vector search
 
-> **Delivers:** tag pre-filtered + global chunk similarity search. · **Depends on:** 3.1. · **Checkpoint:** `SearchAsync` returns top-K `ChunkSearchResult`s ordered by distance.
+> **Delivers:** tag pre-filtered + global chunk similarity search over pgvector. · **Depends on:** 3.1. · **Checkpoint:** `SearchAsync` returns top-K `ChunkSearchResult`s ordered by distance.
 
 ### 3.2.1 — Vector search service (in Services project)
 
@@ -107,25 +115,25 @@ Create `src/Backend/Document-Rag.Services/Services/VectorSearchService.cs`. Sear
 
 Tags act as a soft guide — if no tags match confidently, the search falls back to all documents automatically.
 
-Both steps use EF Core 10's `EF.Functions.VectorDistance("cosine", a, b)` LINQ function over `SqlVector<float>` columns — fully parameterized, no raw SQL string interpolation. (The earlier `SqlQueryRaw` approach was unsafe: interpolating a `float[]`/`SqlVector` into a plain string does not parameterize and emits a broken literal.)
+Both steps use `Pgvector.EntityFrameworkCore`'s `.CosineDistance()` LINQ extension over `Vector` columns — fully parameterized, no raw SQL string interpolation, translated to pgvector's `<=>` operator and able to use the HNSW indexes from Phase 1.
 
 ```csharp
-using Microsoft.Data.SqlTypes;   // SqlVector<float>
+using Pgvector;
+using Pgvector.EntityFrameworkCore;
 
 public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions)
 {
-    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(SqlVector<float> queryVector)
+    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
     {
         var opts = ragOptions.Value;
 
         // Step 1: Semantic tag expansion — documents whose tag centroid is close to the query.
-        // EF.Functions.VectorDistance translates to SQL VECTOR_DISTANCE; fully parameterized.
         var matchedDocIds = await db.Documents
             .Where(d => d.TagsEmbedding != null)
             .Select(d => new
             {
                 d.Id,
-                Distance = EF.Functions.VectorDistance("cosine", d.TagsEmbedding!, queryVector)
+                Distance = d.TagsEmbedding!.CosineDistance(queryVector)
             })
             .Where(x => x.Distance <= opts.TagMatchThreshold)
             .OrderBy(x => x.Distance)
@@ -143,7 +151,7 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
                 c.Content,
                 c.Document.FileName,
                 c.ChunkIndex,
-                EF.Functions.VectorDistance("cosine", c.Embedding, queryVector)))
+                c.Embedding.CosineDistance(queryVector)))
             .OrderBy(r => r.Distance)
             .Take(opts.TopK)
             .ToListAsync();
@@ -151,77 +159,65 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
 }
 
 // Result type used by the search and the prompt builder.
-// Distance is the cosine distance returned by EF.Functions.VectorDistance (double).
+// Distance is the cosine distance returned by CosineDistance() (double).
 public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, double Distance);
 ```
 
-`EF.Functions.VectorDistance` returns `double`, so `ChunkSearchResult.Distance` is `double`. The `PromptBuilder` comparisons against the `float` thresholds (e.g. `RelevanceThreshold` 0.5f) still work — the float widens to double. No keyless DTO, no `OPENJSON`, no raw SQL.
+`.CosineDistance()` returns `double`, so `ChunkSearchResult.Distance` is `double`. The `PromptBuilder` comparisons against the `float` thresholds (e.g. `RelevanceThreshold` 0.5f) still work — the float widens to double. No keyless DTO, no raw SQL.
 
 ---
 
 ## Sub-phase 3.3 — Prompt builder
 
-> **Delivers:** dynamic prompt construction with relevance filtering, confidence framing, and the no-context short-circuit. · **Depends on:** 3.2 (consumes `ChunkSearchResult`). · **Checkpoint:** returns a `List<ChatMessage>`, or `null` when no chunk passes the relevance threshold.
+> **Delivers:** static agent instructions + dynamic per-turn context construction, with relevance filtering, confidence framing, and the no-context short-circuit. · **Depends on:** 3.2 (consumes `ChunkSearchResult`). · **Checkpoint:** returns a per-turn context string, or `null` when no chunk passes the relevance threshold.
 
-### 3.3.1 — Dynamic prompt builder (in Services project)
+MAF's `ChatClientAgent` is created once (Phase 1, DI) with a fixed `instructions` string — the hard, never-changing anti-hallucination rules. Everything that varies turn-to-turn (which chunks were retrieved, how confident the retrieval was, how many distinct sources) can't live in those static instructions — it has to travel with each individual `RunStreamingAsync` call. `PromptBuilder` is split accordingly:
 
-Create `src/Backend/Document-Rag.Services/Services/PromptBuilder.cs`. The prompt is constructed at runtime based on retrieval quality and conversation state. Five dynamic decisions are made every call:
+1. **`StaticInstructions`** — the constant rules the agent is created with once (Phase 1's `ServiceCollectionExtensions`): mandatory citation format, "don't use training data," how to handle multi-source synthesis, etc.
+2. **`BuildTurnContext(chunks)`** — built fresh every request from that request's retrieved chunks: relevance filtering, confidence framing, the context block itself. Returns `null` when nothing survives the relevance filter, which the endpoint (3.4) uses to short-circuit before calling the agent at all.
+
+Five dynamic decisions are still made every call, same as before:
 
 1. **Relevance threshold filter** — chunks with `Distance > RelevanceThreshold` (default 0.5) are discarded before the prompt is built. Weak context confuses small models more than no context.
-2. **No-context short-circuit** — if zero chunks survive the filter, skip the LLM entirely and return a canned response. This saves GPU time and avoids the model inventing an answer.
+2. **No-context short-circuit** — if zero chunks survive the filter, skip the agent entirely and return a canned response. This saves GPU time and avoids the model inventing an answer.
 3. **Position-aware ordering** — chunks are sorted by distance ascending (most relevant first). Small models attend most to content early in the prompt; the "lost in the middle" effect means chunk 5 is largely ignored.
-4. **Dynamic framing** — the system prompt adjusts based on average distance score and source count, so the model is told how confident it should be and whether to synthesise across documents.
-5. **History budget trim** — conversation history is trimmed **newest-first** to `MaxHistoryTokens` so the prompt can't overflow the model window. The system rules, the document chunks, and the current question are **never** trimmed — only the oldest history turns are dropped. See `KT/context-window.html` for the full rationale.
+4. **Dynamic framing** — the per-turn context adjusts based on average distance score and source count, so the model is told how confident it should be and whether to synthesise across documents.
+5. **History budget** — handled by `AgentThread` itself (Phase 3.1/3.4) rather than manual trimming, **if** the 3.1.3 smoke test confirms MAF manages this; otherwise the existing newest-first trim against `Messages` (see `KT/context-window.html`) still applies exactly as before, just feeding a freshly-reconstructed thread instead of a raw `ChatMessage` list.
 
 ```csharp
 public class PromptBuilder(IOptions<RagOptions> ragOptions)
 {
+    // The agent's fixed system instructions — passed once to CreateAIAgent (Phase 1 DI). Never changes per-turn.
+    public const string StaticInstructions = """
+        You are a precise document assistant.
+
+        STRICT RULES — follow these exactly:
+        1. Answer ONLY using information explicitly present in the provided document excerpts for this turn.
+        2. Do NOT use any knowledge from your training data.
+        3. After each factual claim, cite the source like this: [Source: filename].
+        4. If the answer is not in the excerpts, respond exactly: "This information is not available in the uploaded documents."
+        5. If only partial information is available, answer what you can and state what is missing.
+        6. Never infer, extrapolate, or speculate beyond what is written.
+        """;
+
     // Chunks with distance above this are dropped — tunable in appsettings
     private float RelevanceThreshold => ragOptions.Value.RelevanceThreshold;   // default 0.5
 
     /// <summary>
-    /// Returns null when no relevant chunks were found — caller short-circuits the LLM call.
+    /// Returns null when no relevant chunks were found — caller short-circuits the agent call.
+    /// Otherwise returns the per-turn context block to send alongside the user's question.
     /// </summary>
-    public List<ChatMessage>? Build(
-        IReadOnlyList<ChunkSearchResult> rawChunks,
-        IReadOnlyList<Message> history,
-        string userQuestion)
+    public string? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)
     {
         // 1. Filter by relevance threshold, keep ordering (already sorted ASC by distance)
         var chunks = rawChunks.Where(c => c.Distance <= RelevanceThreshold).ToList();
 
-        // 2. No-context short-circuit — signal caller to skip LLM
+        // 2. No-context short-circuit — signal caller to skip the agent
         if (chunks.Count == 0) return null;
 
-        var messages = new List<ChatMessage>();
-
-        // 3. System message — built dynamically
-        messages.Add(new ChatMessage(ChatRole.System, BuildSystemMessage(chunks, history)));
-
-        // 4. Context block — most relevant chunk first (already ordered by Distance ASC)
-        messages.Add(new ChatMessage(ChatRole.System, BuildContextBlock(chunks)));
-
-        // 5. Conversation history — trimmed newest-first to the history token budget.
-        //    System rules, chunks, and the current question (added above/below) are never trimmed.
-        foreach (var msg in TrimToHistoryBudget(history, ragOptions.Value.MaxHistoryTokens))
-        {
-            messages.Add(new ChatMessage(
-                msg.Role == "user" ? ChatRole.User : ChatRole.Assistant,
-                msg.Content));
-        }
-
-        // 6. Current question
-        messages.Add(new ChatMessage(ChatRole.User, userQuestion));
-
-        return messages;
-    }
-
-    private string BuildSystemMessage(List<ChunkSearchResult> chunks, IReadOnlyList<Message> history)
-    {
         var sourceNames = chunks.Select(c => c.FileName).Distinct().ToList();
         var avgDistance = chunks.Average(c => c.Distance);
         var isMultiSource = sourceNames.Count > 1;
-        var isFollowUp = history.Count > 0;
 
         // Dynamic confidence framing based on average retrieval distance
         var confidenceFrame = avgDistance switch
@@ -236,71 +232,37 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions)
             ? $"Synthesise information across these documents: {string.Join(", ", sourceNames)}."
             : $"Answer based on: {sourceNames[0]}.";
 
-        // Follow-up awareness
-        var historyInstruction = isFollowUp
-            ? "This is a follow-up question. Consider the conversation history, but ground your answer in the document context."
-            : string.Empty;
-
-        return $"""
-            You are a precise document assistant. {synthesisInstruction}
-
-            STRICT RULES — follow these exactly:
-            1. Answer ONLY using information explicitly present in the provided document excerpts.
-            2. Do NOT use any knowledge from your training data.
-            3. After each factual claim, cite the source like this: [Source: filename].
-            4. If the answer is not in the excerpts, respond exactly: "This information is not available in the uploaded documents."
-            5. If only partial information is available, answer what you can and state what is missing.
-            6. Never infer, extrapolate, or speculate beyond what is written.
-
-            {confidenceFrame}
-            {historyInstruction}
-            """;
-    }
-
-    private static string BuildContextBlock(List<ChunkSearchResult> chunks)
-    {
-        var sb = new StringBuilder("Document excerpts (ordered by relevance, most relevant first):\n\n");
+        var sb = new StringBuilder();
+        sb.AppendLine(confidenceFrame);
+        sb.AppendLine(synthesisInstruction);
+        sb.AppendLine();
+        sb.AppendLine("Document excerpts (ordered by relevance, most relevant first):");
+        sb.AppendLine();
         foreach (var chunk in chunks)
         {
-            // Include distance score so the model has a signal of evidence strength
             sb.AppendLine($"--- [{chunk.FileName}] (relevance: {1 - chunk.Distance:P0}) ---");
             sb.AppendLine(chunk.Content);
             sb.AppendLine();
         }
-        return sb.ToString();
-    }
 
-    // Keep the most recent turns that fit within the history token budget (~4 chars/token).
-    private static IReadOnlyList<Message> TrimToHistoryBudget(IReadOnlyList<Message> history, int maxTokens)
-    {
-        var kept = new List<Message>();
-        var budget = maxTokens;
-        for (var i = history.Count - 1; i >= 0; i--)   // newest first
-        {
-            var cost = history[i].Content.Length / 4;  // ~4 chars per token (English)
-            if (budget - cost < 0) break;
-            budget -= cost;
-            kept.Add(history[i]);
-        }
-        kept.Reverse();                                // restore chronological order
-        return kept;
+        return sb.ToString();
     }
 }
 ```
 
 ### 3.3.2 — No-context short-circuit
 
-The null-check for `PromptBuilder.Build()` returning `null` is handled inline in the chat endpoint (sub-phase 3.4). See the full endpoint code there.
+The null-check for `PromptBuilder.BuildTurnContext()` returning `null` is handled inline in the chat endpoint (sub-phase 3.4). See the full endpoint code there.
 
 ---
 
 ## Sub-phase 3.4 — Chat SSE endpoint & auto-title
 
-> **Delivers:** the streaming chat endpoint that runs the full RAG pipeline (with context-window budgeting), plus fire-and-forget title generation. · **Depends on:** 3.2, 3.3. · **Checkpoint:** posting a message streams tokens via SSE and persists the assembled answer; a long conversation does not overflow the model window.
+> **Delivers:** the streaming chat endpoint that runs the full RAG pipeline through MAF, plus fire-and-forget title generation. · **Depends on:** 3.2, 3.3. · **Checkpoint:** posting a message streams tokens via SSE and persists the assembled answer; a long conversation does not overflow the model window.
 
 ### 3.4.1 — Chat endpoint with SSE streaming (in API project)
 
-Create `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`. The endpoint calls services from the Services project to handle the RAG pipeline, then streams the response.
+Create `src/Backend/Document-Rag.Api/Endpoints/SessionEndpoints.cs`. The endpoint calls services from the Services project to handle the RAG pipeline, then streams the response through the MAF agent.
 
 ```
 POST /sessions/{sessionId}/messages
@@ -309,15 +271,14 @@ Body: { "content": "What does the report say about Q3 revenue?" }
 ```
 
 ```csharp
-app.MapPost("/sessions/{sessionId:guid}/messages", async (
-    Guid sessionId,
+app.MapPost("/sessions/{sessionId:long}/messages", async (
+    long sessionId,
     MessageRequest request,
     AppDbContext db,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
-    IChatClient chatClient,
+    AIAgent agent,
     VectorSearchService vectorSearch,
     PromptBuilder promptBuilder,
-    IOptions<RagOptions> ragOptions,
     IOptions<OllamaOptions> ollamaOptions,
     HttpResponse response) =>
 {
@@ -325,43 +286,33 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
     if (session is null) return Results.NotFound();
 
     // 1. Save user message immediately
-    var userMessage = new Message { SessionId = sessionId, Role = "user", Content = request.Content };
+    var userMessage = new Message { SessionId = sessionId, Role = MessageRole.User, Content = request.Content };
     db.Messages.Add(userMessage);
-    session.UpdatedAt = DateTime.UtcNow;
+    db.Update(session);                 // mark modified so AppDbContext bumps session.UpdatedAt automatically
     await db.SaveChangesAsync();
 
     // 2. Embed the question
     var embedding = await embeddingGenerator.GenerateEmbeddingVectorAsync(request.Content);
-    var queryVector = new SqlVector<float>(embedding);
+    var queryVector = new Vector(embedding.ToArray());
 
     // 3. Vector search — top K chunks
     var chunks = await vectorSearch.SearchAsync(queryVector);
 
-    // 4. Load recent conversation history (excluding the one just saved), bounded to 50 turns.
-    //    PromptBuilder trims this to the MaxHistoryTokens budget (newest-first) — see 3.4.3.
-    //    Order by Id (v7 GUIDs are time-ordered) — stable even when CreatedAt timestamps tie.
-    var history = await db.Messages
-        .Where(m => m.SessionId == sessionId && m.Id != userMessage.Id)
-        .OrderByDescending(m => m.Id)
-        .Take(50)
-        .OrderBy(m => m.Id)
-        .ToListAsync();
+    // 4. Build this turn's dynamic context — null when no chunk passed the relevance threshold
+    var turnContext = promptBuilder.BuildTurnContext(chunks);
 
-    // 5. Build prompt — returns null when no relevant chunks survived the relevance threshold
-    var messages = promptBuilder.Build(chunks, history, request.Content);
-
-    // 6. Set SSE headers
+    // 5. Set SSE headers
     response.Headers.ContentType = "text/event-stream";
     response.Headers.CacheControl = "no-cache";
     response.Headers.Connection = "keep-alive";
 
-    // No-context short-circuit — skip the LLM entirely, save a canned response
-    if (messages is null)
+    // No-context short-circuit — skip the agent entirely, save a canned response
+    if (turnContext is null)
     {
         var noContextMsg = new Message
         {
             SessionId = sessionId,
-            Role = "assistant",
+            Role = MessageRole.Assistant,
             Content = "I couldn't find relevant information in the uploaded documents to answer that question."
         };
         db.Messages.Add(noContextMsg);
@@ -373,17 +324,29 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
         return Results.Empty;
     }
 
+    // 6. Restore this session's AgentThread (or start a new one) — see 3.1.3 for what "restore" means
+    //    if the smoke test found MAF persists per-call context verbatim into thread history.
+    var thread = session.AgentThreadState is null
+        ? agent.GetNewThread()
+        : agent.DeserializeThread(JsonSerializer.Deserialize<JsonElement>(session.AgentThreadState));
+
     var fullResponse = new StringBuilder();
 
-    // Size the model window (num_ctx) and reserve output space. See 3.4.3 + KT/context-window.html.
-    var chatOptions = new ChatOptions
+    // Size the model window (num_ctx) and reserve output space — same rationale as before (see 3.4.3 + KT/context-window.html).
+    var runOptions = new ChatClientAgentRunOptions
     {
-        MaxOutputTokens = ragOptions.Value.ReservedAnswerTokens,
-        AdditionalProperties = new() { ["num_ctx"] = ollamaOptions.Value.NumCtx }
-        // Confirm the num_ctx key/mechanism against the installed OllamaSharp / MEAI version.
+        ChatOptions = new ChatOptions
+        {
+            MaxOutputTokens = ragOptions.Value.ReservedAnswerTokens,
+            AdditionalProperties = new() { ["num_ctx"] = ollamaOptions.Value.NumCtx }
+        }
     };
+    // Confirm ChatClientAgentRunOptions' exact shape (and how to attach per-call extra context,
+    // per 3.1.3) against the installed Microsoft.Agents.AI version.
 
-    await foreach (var update in chatClient.GetStreamingResponseAsync(messages, chatOptions))
+    var turnInput = $"{turnContext}\n\nQuestion: {request.Content}";
+
+    await foreach (var update in agent.RunStreamingAsync(turnInput, thread, runOptions))
     {
         if (string.IsNullOrEmpty(update.Text)) continue;
 
@@ -394,14 +357,15 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
         await response.Body.FlushAsync();
     }
 
-    // 7. Save the complete assistant response
+    // 7. Save the complete assistant response + the updated thread state
     var assistantMessage = new Message
     {
         SessionId = sessionId,
-        Role = "assistant",
+        Role = MessageRole.Assistant,
         Content = fullResponse.ToString()
     };
     db.Messages.Add(assistantMessage);
+    session.AgentThreadState = JsonSerializer.Serialize(thread.Serialize());
     await db.SaveChangesAsync();
 
     // 8. Send done event
@@ -411,34 +375,33 @@ app.MapPost("/sessions/{sessionId:guid}/messages", async (
 
     // 9. Auto-generate session title if this was the first exchange
     if (session.Title == "New Conversation")
-        _ = GenerateSessionTitleAsync(session, request.Content, chatClient, db);
+        _ = GenerateSessionTitleAsync(session, request.Content, agent, db);
 
     return Results.Empty;
 });
 ```
 
+> **If 3.1.3's smoke test found that MAF persists per-call context verbatim:** don't use `session.AgentThreadState` at all — drop steps that read/write it, and instead build `thread` fresh each turn from `Messages` (same reconstruction the original design used), passing only plain prior user/assistant turns. The rest of the endpoint (vector search, `turnContext`, streaming, SSE) is unchanged either way.
+
 ### 3.4.2 — Auto-title generation (fire and forget)
 
-This helper can live in either project. For simplicity, keep it in the endpoint file in the API project:
+This helper can live in either project. For simplicity, keep it in the endpoint file in the API project. Title generation is a one-shot call, so it goes through the plain `IChatClient` behind the agent rather than a new thread:
 
 ```csharp
 private static async Task GenerateSessionTitleAsync(
     Session session,
     string firstQuestion,
-    IChatClient chatClient,
+    AIAgent agent,
     AppDbContext db)
 {
     try
     {
-        var titleMessages = new List<ChatMessage>
-        {
-            new(ChatRole.System,
-                "Generate a concise 4-6 word title for a conversation that starts with the following question. " +
-                "Return ONLY the title. No quotes, no punctuation at the end."),
-            new(ChatRole.User, firstQuestion)
-        };
+        var titleThread = agent.GetNewThread();
+        var result = await agent.RunAsync(
+            "Generate a concise 4-6 word title for a conversation that starts with the following question. " +
+            "Return ONLY the title. No quotes, no punctuation at the end.\n\n" + firstQuestion,
+            titleThread);
 
-        var result = await chatClient.GetResponseAsync(titleMessages);
         var title = result.Text?.Trim();
 
         if (!string.IsNullOrWhiteSpace(title))
@@ -454,13 +417,15 @@ private static async Task GenerateSessionTitleAsync(
 }
 ```
 
+Using a throwaway thread (not the session's) keeps this one-off request from polluting the conversation's own history — `RunAsync` here just needs the agent's chat capability, not conversation continuity.
+
 ### 3.4.3 — Context-window budgeting (why the above won't overflow)
 
 The endpoint and `PromptBuilder` together guarantee the prompt fits the model window and never silently loses its grounding:
 
-- **`num_ctx` is set explicitly** (`OllamaOptions.NumCtx`, default 8192) on every chat call via `ChatOptions`. Ollama otherwise defaults to a small window (~2–4K) and **silently truncates the oldest tokens** — which would delete the system rules + document chunks first, defeating the anti-hallucination design with no error.
+- **`num_ctx` is set explicitly** (`OllamaOptions.NumCtx`, default 8192) on every agent run via `ChatOptions`. Ollama otherwise defaults to a small window (~2–4K) and **silently truncates the oldest tokens** — which would delete the system rules + document chunks first, defeating the anti-hallucination design with no error.
 - **Answer space is reserved** (`RagOptions.ReservedAnswerTokens` → `MaxOutputTokens`), so generation isn't cut off.
-- **History is trimmed newest-first** to `RagOptions.MaxHistoryTokens` inside `PromptBuilder`; the system rules, chunks, and current question are never trimmed.
+- **History budget** — if `AgentThread` doesn't manage this itself (confirmed in 3.1.3), the original newest-first trim to `RagOptions.MaxHistoryTokens` still applies; the system rules, chunks, and current question are never trimmed.
 
 Budget sanity at `num_ctx = 8192`: ~300 (rules) + ~2,700 (5 chunks) + ~60 (question) + 1,024 (reserved answer) ≈ 4,100, leaving ~3,500 for history — exactly `MaxHistoryTokens`. Re-tune all three per deployment; the per-system recommendations (4 GB GPU → CPU-only → hosted) are in `KT/context-window.html`.
 
@@ -503,7 +468,7 @@ GET /sessions/{sessionId}/messages
 ```
 
 ```csharp
-app.MapGet("/sessions/{sessionId:guid}/messages", async (Guid sessionId, AppDbContext db) =>
+app.MapGet("/sessions/{sessionId:long}/messages", async (long sessionId, AppDbContext db) =>
 {
     var exists = await db.Sessions.AnyAsync(s => s.Id == sessionId);
     if (!exists) return Results.NotFound();
@@ -531,10 +496,10 @@ Add to `src/Backend/Document-Rag.Services/ServiceCollectionExtensions.cs`:
 ```csharp
 // Services — Phase 3
 services.AddScoped<VectorSearchService>();
-services.AddScoped<PromptBuilder>();
+services.AddSingleton<PromptBuilder>();   // stateless; StaticInstructions is also read at agent-creation time in Phase 1
 ```
 
-No keyless entity is needed — the search runs through `EF.Functions.VectorDistance` over the mapped `DocumentChunk`/`Document` entities, projecting into the `ChunkSearchResult` record directly. These services are now available to any endpoint in the API project.
+`AIAgent` itself was already registered in Phase 1 (`services.AddSingleton<AIAgent>(...)`, built from `PromptBuilder.StaticInstructions`) — no keyless entity is needed for search; it runs through `.CosineDistance()` over the mapped `DocumentChunk`/`Document` entities, projecting into the `ChunkSearchResult` record directly.
 
 ---
 
@@ -550,17 +515,3 @@ data: {"type":"done","messageId":"019675ab-..."}\n\n
 ```
 
 The frontend accumulates `token` events into the current message bubble and resolves the `done` event to mark the message complete and store its ID.
-
----
-
-## Verify Phase 3 Complete
-
-- [ ] **(3.1, first)** `EF.Functions.VectorDistance` translates to valid `VECTOR_DISTANCE('cosine', …)` SQL with the query vector as a bound parameter — confirmed via `ToQueryString()` per sub-phase 3.1, before the rest of the phase
-- [ ] **(3.5)** `POST /sessions` creates a session with title "New Conversation"
-- [ ] **(3.4)** `POST /sessions/{id}/messages` with a question about an uploaded document streams tokens (test with `curl --no-buffer`)
-- [ ] **(3.4)** `SELECT * FROM Messages` shows both the user question and the fully assembled assistant answer
-- [ ] **(3.4)** Ask a follow-up in the same session — LLM uses prior conversation turns as context
-- [ ] **(3.3)** Ask something not in any document → response is "I don't have enough information..."
-- [ ] **(3.4)** Session title auto-updates from "New Conversation" after first exchange (check with `GET /sessions/{id}`)
-- [ ] **(3.4)** Streaming works — response appears incrementally, not all at once
-- [ ] **(3.4)** A long conversation does not overflow the window — `num_ctx` is set per call and history is trimmed to `MaxHistoryTokens`; the system rules, chunks, and current question are always retained

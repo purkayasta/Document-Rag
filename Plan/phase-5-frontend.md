@@ -1,4 +1,4 @@
-# Phase 5 — Frontend (React 19 + Vite)
+# Phase 5 — Frontend (React 19.2 + Vite + React Compiler)
 
 ## Goal
 A clean chat interface with a session sidebar (ChatGPT-like), a document upload panel, and real-time streaming of assistant responses.
@@ -126,6 +126,10 @@ The route table and entry point are built in sub-phase 5.3.
 2. **No manual CSS.** The only stylesheet is `src/index.css` (the Tailwind import + shadcn-generated theme tokens). No `.module.css`, no styled-components, no inline `style={{…}}` with literal colors/sizes — only Tailwind utility classes + shadcn components + theme tokens. If something feels like it needs custom CSS, it almost always maps to existing Tailwind utilities.
 3. **Standalone components.** A component must work anywhere it's imported — props in, callbacks out, no hidden dependency on a specific parent or route.
 4. **Tokens, not colors.** (From Theming, reinforced here.) Token classes are what keep light/dark and responsive layouts free.
+5. **Performance is the priority, over polish.** No dependency is added unless it earns its weight against actual cost (bundle size, re-render cost). Concretely:
+   - **No list virtualization library.** This is a local, single-user tool — a conversation realistically runs tens to a few hundred messages, not thousands. React has no built-in virtualization (its reconciler still mounts a DOM node per rendered item; `useDeferredValue`/`useTransition` affect render *scheduling*, not node count), and a plain `.map()` over `MessageList`/`SessionList`/`DocumentList` inside a shadcn `ScrollArea` is cheap enough at this scale. Revisit only if real usage shows a session growing large enough to matter — don't pay the complexity/dependency cost up front for a scenario this app isn't expected to hit.
+   - **Minimize re-renders during streaming.** Token-by-token SSE updates must not re-render the whole message list on every token — only the single streaming bubble updates. `MessageBubble` is wrapped in `React.memo`.
+   - **No unused dependencies.** Every library added in 5.1.2 is used by a concrete requirement in this plan — no state-management library, no CSS-in-JS, no animation library, no icon set beyond `lucide-react` (bundled with shadcn).
 
 ---
 
@@ -144,8 +148,10 @@ npm install
 
 ```
 npm install tailwindcss @tailwindcss/vite
-npm install -D @types/node
+npm install -D @types/node babel-plugin-react-compiler
 ```
+
+> `create-vite`'s `react-ts` template ships React 19.2 (latest stable, June 2026) — no version pin needed. The **React Compiler** reached stable 1.0 (Oct 2025); it auto-memoizes components, so **no manual `useMemo`/`useCallback`/`React.memo`** unless the compiler bails out on a specific component. The one exception in this plan is the streaming functional update in 5.5.1 (`onToken`) — that's about object identity, which the compiler doesn't change.
 
 `src/index.css` — replace contents with the Tailwind v4 entry (shadcn `init` injects its theme tokens here):
 ```css
@@ -168,7 +174,10 @@ import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react({ babel: { plugins: ["babel-plugin-react-compiler"] } }),
+    tailwindcss(),
+  ],
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
   server: { /* proxy — see 5.7 */ },
 });
@@ -248,7 +257,7 @@ export const documentService = {
       const form = new FormData();
       form.append("file", file);
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/documents/upload");
+      xhr.open("POST", "/api/documents");
       xhr.upload.onprogress = (e) =>
         e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
       xhr.onload = () =>
@@ -357,11 +366,12 @@ Build `RootLayout`:
 ### 5.5.1 — Chat area
 
 - When a session is selected, load messages via `GET /sessions/{id}`
-- Message list in a shadcn `ScrollArea`; each `MessageBubble` is a shadcn `Card` — user vs assistant differentiated by token classes (`bg-primary text-primary-foreground` vs `bg-muted text-foreground`)
+- Message list is a plain `.map()` over messages inside a shadcn `ScrollArea` — no virtualization (see Frontend Principles above for why: this app's realistic conversation length doesn't need it)
+- Each `MessageBubble` is a shadcn `Card`, wrapped in `React.memo` — user vs assistant differentiated by token classes (`bg-primary text-primary-foreground` vs `bg-muted text-foreground`)
 - Assistant messages rendered with `ReactMarkdown` (handles code blocks, lists, etc.) inside the card
-- Auto-scroll to bottom on new message
+- Auto-scroll to bottom on new message (`scrollIntoView` on a bottom sentinel element)
 - Input: shadcn `Textarea` that auto-resizes; submit on Enter (Shift+Enter for newline)
-- While assistant is responding: stream tokens in real-time into the active bubble
+- While assistant is responding: stream tokens in real-time into the active bubble **only** — update state so just the last message's content changes (functional `setState`, not a full list replacement), so `React.memo` skips re-rendering every prior bubble on every token
 - Send `Button` disabled while streaming
 
 ### 5.5.2 — SSE streaming implementation
@@ -398,6 +408,8 @@ async function sendMessage(sessionId, content, onToken, onDone) {
   }
 }
 ```
+
+`onToken` in the consuming component (5.5.1) must append to only the last message's content via a functional update (`setMessages(prev => [...prev.slice(0, -1), { ...prev.at(-1), content: prev.at(-1).content + token }])`), not rebuild the array from scratch with new object identities for every message — otherwise the untouched bubbles above it get fresh props and re-render on every token. (The React Compiler auto-memoizes `MessageBubble`, so no manual `React.memo` — but that only skips re-renders when the props keep the same identity, which is exactly what the functional update preserves.)
 
 ---
 
@@ -441,22 +453,3 @@ server: {
 - **Document upload in progress**: disable send button and show "Indexing document..." status
 - **Errors**: surface failed requests via Sonner `toast.error(...)` from the root `<Toaster />`
 - **Theming**: every surface uses token classes so light/dark both look correct out of the box; `ModeToggle` in the header switches and persists the theme
-
----
-
-## Verify Phase 5 Complete
-- [ ] **(5.1)** `npx shadcn@latest init` completed — `components.json`, `src/lib/utils.ts` (`cn`), and theme tokens in `src/index.css` exist; `@/` alias resolves
-- [ ] **(5.1)** App loads in browser at localhost:5173, styled with shadcn components (not unstyled HTML)
-- [ ] **(5.1)** `ModeToggle` switches light/dark, the choice persists across refresh, and both modes render correctly
-- [ ] **(5.1)** No hard-coded hex colors in components — only token classes (`bg-background`, `text-foreground`, `bg-primary`, …)
-- [ ] **(all)** No manual CSS anywhere — only `src/index.css` (Tailwind import + shadcn tokens); no `.module.css`, styled-components, or inline color/size styles
-- [ ] **(5.3)** Selecting a session navigates to `/chat/:sessionId`; refreshing that URL restores the conversation; browser back/forward works
-- [ ] **(5.3)** Responsive: at `< md` the sidebar is a `Sheet` opened by a hamburger and the chat area is full-width; at `≥ md` the sidebar is a fixed column — no horizontal scroll or overflow at any width
-- [ ] **(all)** Every component in `components/` takes props/callbacks only — no direct router or global-state access
-- [ ] **(5.6)** Can upload a PDF — appears in document list
-- [ ] **(5.4)** Can create a new chat session
-- [ ] **(5.5)** Can type a question and see streamed response appear token-by-token
-- [ ] **(5.4)** Can start a second session — both appear in sidebar
-- [ ] **(5.4)** Can delete a session — it disappears from sidebar
-- [ ] **(5.5)** Session titles auto-update from "New Conversation" after first exchange
-- [ ] **(5.4)** Refreshing the page restores sessions (they're persisted in DB)

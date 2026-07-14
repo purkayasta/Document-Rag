@@ -1,31 +1,37 @@
 # Phase 6 — LogStreaming
 
 ## Goal
-Structured application logging across the whole backend, persisted to rolling **log files**, and **streamed live** to a dedicated `/logs` page in the frontend.
+Structured application logging across the whole backend, shipped over **OpenTelemetry (OTLP)** to Grafana Loki for durable storage and dashboards, and **streamed live** to a dedicated `/logs` page in the frontend.
 
-Flow: `ILogger<T>` (DI) → Serilog → **rolling file sink** (persistence) **+ broadcast sink** → `LogBroadcaster` → SSE endpoint → React `/logs` page.
+Flow: `ILogger<T>` (DI) → OpenTelemetry Logging → **OTLP exporter** (→ Grafana Alloy → Loki, for persistence + dashboards) **+ in-process log processor** → `LogBroadcaster` → SSE endpoint → React `/logs` page.
 
 ## Why before caching?
 Caching changes runtime behavior (hits, misses, invalidation). Having live log streaming in place first makes the caching phase observable — you can watch cache hits and invalidations stream by while testing.
 
+## Why OpenTelemetry over Serilog?
+- **Vendor-neutral wire format (OTLP)** — the same protocol Loki, Grafana Cloud, Tempo, and virtually every modern backend speaks. Serilog's sink model is proprietary per-destination (`Serilog.Sinks.File`, `Serilog.Sinks.Grafana.Loki`, …); OTLP is one exporter that works with anything downstream.
+- **One instrumentation surface for logs, traces, and metrics.** This phase only wires up logs, but the same `OpenTelemetry.Extensions.Hosting` setup is what traces/metrics would plug into later — no new library, just more exporters, if that's ever needed.
+- **Plugs into the same `ILogger<T>`** applications already use — no call-site changes versus the Serilog approach; only the host wiring in `Program.cs` differs.
+- **Grafana-native path** — Loki ingests OTLP logs directly, and Grafana queries Loki natively. This is the path the user asked for explicitly (Loki + Grafana dashboards), rather than routing through a Serilog-specific sink first.
+
 ## Architecture
 
-- **Serilog** is the logging backend. It plugs into `Microsoft.Extensions.Logging`, so `ILogger<T>` injection keeps working everywhere unchanged — **no call site changes, DI is the standard ambient `ILogger<T>`**.
-- Two sinks: a **rolling File sink** (persistence — satisfies "store to log files") and a custom **BroadcastSink** (live fan-out for streaming).
-- `LogBroadcaster` — a DI **singleton**: a capped ring buffer of recent entries + pub/sub to live subscribers.
-- API exposes **`GET /logs/stream`** (SSE, primary — consistent with the chat SSE) and **`GET /logs?since=`** (polling, the 3-second-timer alternative).
-- Frontend: a `logService`, a `/logs` route + page, and a nav-menu entry in the header.
+- **Services project**: `LogBroadcaster` (unchanged in shape from the original design) + a new OpenTelemetry `BroadcastLogProcessor` that feeds it.
+- **API project**: OpenTelemetry logging configured on the host in `Program.cs`; `LogEndpoints` (SSE + polling) unchanged.
+- **Infra**: `docker-compose.yml` gains `alloy` (OTLP receiver → Loki), `loki` (log storage), and `grafana` (dashboards over Loki) — see Phase 1's compose file, extended here.
 
 ```
 ILogger<T> (injected everywhere)
   │
-Serilog  ──► File sink   → logs/document-rag-YYYYMMDD.log   (persistence)
-  │      └─► BroadcastSink → LogBroadcaster (ring buffer + subscribers)
-  │                              │
-GET /logs/stream (SSE) ──────────┘  data: {json log entry}\n\n
+OpenTelemetry Logging  ──► OTLP exporter → Grafana Alloy (4318) → Loki   (persistence + Grafana dashboards)
+  │                    └─► BroadcastLogProcessor → LogBroadcaster (ring buffer + subscribers)
+  │                                                     │
+GET /logs/stream (SSE) ──────────────────────────────────┘  data: {json log entry}\n\n
   │
 React /logs page (EventSource) — color-coded, auto-scroll, level filter
 ```
+
+The in-app `/logs` page and the Grafana dashboards are **two consumers of the same log stream**, not two separate logging systems — the app's own SSE page is for a quick live tail while developing/demoing; Grafana is for querying history and building dashboards once Loki has retained it.
 
 ---
 
@@ -33,8 +39,11 @@ React /logs page (EventSource) — color-coded, auto-scroll, level filter
 
 | Package | Purpose |
 |---|---|
-| `Serilog.AspNetCore` | Serilog + host integration + request logging (`Console` sink included) |
-| `Serilog.Sinks.File` | rolling file sink |
+| `OpenTelemetry.Extensions.Hosting` | `AddOpenTelemetry()` host integration |
+| `OpenTelemetry.Exporter.OpenTelemetryProtocol` | OTLP exporter (logs → Alloy) |
+| `OpenTelemetry.Exporter.Console` | Console exporter — dev-time visibility, mirrors what the Serilog console sink gave before |
+
+No Serilog packages (`Serilog.AspNetCore`, `Serilog.Sinks.File`) are referenced.
 
 ---
 
@@ -42,21 +51,22 @@ React /logs page (EventSource) — color-coded, auto-scroll, level filter
 
 | Sub-phase | Delivers | Depends on |
 |---|---|---|
-| **6.1 Logging infrastructure (Serilog)** | host wiring, file sink, `ILogger<T>` via DI | Phase 1 |
-| **6.2 Log broadcaster & custom sink** | `LogBroadcaster` + Serilog `BroadcastSink` | 6.1 |
+| **6.1 Logging infrastructure (OpenTelemetry)** | host wiring, OTLP + console exporters, `ILogger<T>` via DI | Phase 1 |
+| **6.2 Log broadcaster & custom processor** | `LogBroadcaster` + `BroadcastLogProcessor` | 6.1 |
 | **6.3 Log endpoints** | SSE `/logs/stream` + polling `/logs` | 6.2 |
 | **6.4 Instrument the application** | `ILogger<T>` logging across services & endpoints | 6.1; Phases 2–4 code |
-| **6.5 Frontend /logs page & nav** | `logService`, `LogsPage`, route, nav menu | Phase 5, 6.3 |
+| **6.5 Loki + Grafana infra** | `alloy`/`loki`/`grafana` services in `docker-compose.yml`, a starter dashboard | 6.1 |
+| **6.6 Frontend /logs page & nav** | `logService`, `LogsPage`, route, nav menu | Phase 5, 6.3 |
 
 ---
 
-## Sub-phase 6.1 — Logging infrastructure (Serilog)
+## Sub-phase 6.1 — Logging infrastructure (OpenTelemetry)
 
-> **Delivers:** Serilog wired into the host with console + rolling file sinks; `ILogger<T>` resolves via DI. · **Depends on:** Phase 1. · **Checkpoint:** app logs to the console and to `logs/document-rag-YYYYMMDD.log`; an injected `ILogger<T>` writes entries.
+> **Delivers:** OpenTelemetry wired into the host with console + OTLP exporters; `ILogger<T>` resolves via DI unchanged. · **Depends on:** Phase 1. · **Checkpoint:** app logs to the console and successfully exports to the OTLP endpoint (confirmed once Alloy is up in 6.5); an injected `ILogger<T>` writes entries.
 
 ### 6.1.1 — Log entry model (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Logging/LogEntry.cs`:
+Create `src/Backend/Document-Rag.Services/Logging/LogEntry.cs` — this is the shape the app's own `/logs` page consumes; it's independent of what gets shipped to Loki, which uses OTLP's own `LogRecord` shape:
 
 ```csharp
 namespace Document_Rag.Services.Logging;
@@ -65,66 +75,78 @@ public record LogEntry(
     long Sequence,             // monotonically increasing — used as the polling cursor
     DateTimeOffset Timestamp,
     string Level,              // "Information", "Warning", "Error", ...
-    string Category,           // SourceContext (the ILogger<T> category)
+    string Category,           // the ILogger<T> category
     string Message,
     string? Exception);
 ```
 
-### 6.1.2 — Configure Serilog (in API project)
-
-`Serilog` is configured on the host. The `UseSerilog((context, services, config) => …)` overload runs after the DI container is built, so it can resolve the `LogBroadcaster` (built in 6.2) for the broadcast sink.
+### 6.1.2 — Configure OpenTelemetry logging (in API project)
 
 In `Program.cs`, before `builder.Build()`:
 
 ```csharp
-using Serilog;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Resources;
 using Document_Rag.Services.Logging;
 
 builder.Services.AddSingleton<LogBroadcaster>();   // see 6.2
 
-builder.Host.UseSerilog((context, services, config) => config
-    .ReadFrom.Configuration(context.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console()
-    .WriteTo.File(
-        path: "logs/document-rag-.log",
-        rollingInterval: RollingInterval.Day,
-        shared: true,           // safe concurrent write + periodic flush
-        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}")
-    .WriteTo.Sink(new BroadcastSink(services.GetRequiredService<LogBroadcaster>())));   // see 6.2
+builder.Logging.ClearProviders();
+builder.Logging.AddOpenTelemetry(otel =>
+{
+    otel.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("document-rag-api"));
+    otel.IncludeFormattedMessage = true;
+    otel.IncludeScopes = true;
+
+    otel.AddConsoleExporter();   // dev-time visibility
+
+    otel.AddOtlpExporter(o =>
+    {
+        o.Endpoint = new Uri(builder.Configuration["Otel:OtlpEndpoint"] ?? "http://localhost:4318");
+        o.Protocol = OpenTelemetry.Exporter.OtlpExportProtocol.HttpProtobuf;
+    });
+
+    // Feeds the in-app SSE log page — see 6.2
+    otel.AddProcessor(sp => new BroadcastLogProcessor(
+        sp.GetRequiredService<LogBroadcaster>()));
+});
 ```
 
-After `var app = builder.Build();`, add request logging early in the pipeline:
-```csharp
-app.UseSerilogRequestLogging();   // one tidy log line per HTTP request
-```
+> `AddProcessor` on `OpenTelemetryLoggerOptions` takes a factory that can resolve from the app's DI container — confirm this against the installed `OpenTelemetry.Extensions.Hosting` version; some releases require resolving the processor's dependency (`LogBroadcaster`) via `builder.Services.AddSingleton<BroadcastLogProcessor>()` and referencing that registration instead of `new`-ing it inline.
 
-`appsettings.json` — add a `Serilog` section to tune levels:
+`appsettings.json` — add the OTLP endpoint (defaults to Alloy's HTTP receiver port, 4318):
 ```json
-"Serilog": {
-  "MinimumLevel": {
-    "Default": "Information",
-    "Override": {
-      "Microsoft.AspNetCore": "Warning",
-      "Microsoft.EntityFrameworkCore.Database.Command": "Information"
-    }
-  }
+"Otel": {
+  "OtlpEndpoint": "http://localhost:4318"
 }
 ```
 
-**DI for logging:** nothing extra is needed for `ILogger<T>` — the host registers it and Serilog routes it. Inject `ILogger<MyService>` into any service/endpoint as usual (sub-phase 6.4). Only the `LogBroadcaster` needs explicit registration (above).
+In `docker-compose.yml` (6.5), the API container's `Otel__OtlpEndpoint` points at `http://alloy:4318` instead.
 
-**Docker:** logs are written to `logs/` inside the API container. To persist them across restarts, mount a volume for the API service in `docker-compose.yml` (e.g. `./logs:/app/logs`). Optional for the MVP.
+**DI for logging:** nothing extra is needed for `ILogger<T>` — the host registers it and OpenTelemetry routes it, exactly like Serilog did. Inject `ILogger<MyService>` into any service/endpoint as usual (sub-phase 6.4). Only `LogBroadcaster` (and, depending on the DI note above, `BroadcastLogProcessor`) need explicit registration.
+
+**Request logging:** OpenTelemetry's logging provider has no built-in one-line request-logging helper the way `UseSerilogRequestLogging()` did. A short custom middleware covers the same need:
+
+```csharp
+app.Use(async (ctx, next) =>
+{
+    var logger = ctx.RequestServices.GetRequiredService<ILogger<Program>>();
+    await next();
+    logger.LogInformation("{Method} {Path} -> {StatusCode}", ctx.Request.Method, ctx.Request.Path, ctx.Response.StatusCode);
+});
+```
+
+> Optional bonus, not required for this phase: MAF (Phase 3) and `OpenTelemetry.Instrumentation.AspNetCore` both emit OTel **traces** for free once the tracing provider is added alongside the logging one — worth revisiting later if request/agent tracing becomes useful, but out of scope here since the ask was specifically about logs.
 
 ---
 
-## Sub-phase 6.2 — Log broadcaster & custom sink
+## Sub-phase 6.2 — Log broadcaster & custom processor
 
-> **Delivers:** the in-memory fan-out (ring buffer + subscribers) and the Serilog sink that feeds it. · **Depends on:** 6.1. · **Checkpoint:** every log event lands in the broadcaster's recent buffer and reaches live subscribers.
+> **Delivers:** the in-memory fan-out (ring buffer + subscribers) and the OpenTelemetry processor that feeds it. · **Depends on:** 6.1. · **Checkpoint:** every log record lands in the broadcaster's recent buffer and reaches live subscribers, in addition to being exported via OTLP.
 
 ### 6.2.1 — LogBroadcaster (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Logging/LogBroadcaster.cs`:
+Create `src/Backend/Document-Rag.Services/Logging/LogBroadcaster.cs` — unchanged from a Serilog-based design; it doesn't know or care what upstream logging framework feeds it:
 
 ```csharp
 namespace Document_Rag.Services.Logging;
@@ -177,35 +199,33 @@ public class LogBroadcaster
 }
 ```
 
-### 6.2.2 — BroadcastSink (in Services project)
+### 6.2.2 — BroadcastLogProcessor (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Logging/BroadcastSink.cs`. This is a Serilog `ILogEventSink` that maps each event onto the broadcaster:
+Create `src/Backend/Document-Rag.Services/Logging/BroadcastLogProcessor.cs`. This is an OpenTelemetry `BaseProcessor<LogRecord>` — the OTel equivalent of Serilog's `ILogEventSink` — that maps each emitted log record onto the broadcaster, in parallel with (not instead of) the OTLP export:
 
 ```csharp
 namespace Document_Rag.Services.Logging;
 
-using Serilog.Core;
-using Serilog.Events;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
 
-public class BroadcastSink(LogBroadcaster broadcaster, IFormatProvider? formatProvider = null) : ILogEventSink
+public class BroadcastLogProcessor(LogBroadcaster broadcaster) : BaseProcessor<LogRecord>
 {
-    public void Emit(LogEvent e)
+    public override void OnEnd(LogRecord record)
     {
-        var category = e.Properties.TryGetValue("SourceContext", out var sc)
-            ? sc.ToString().Trim('"')
-            : string.Empty;
-
         broadcaster.Publish(
-            e.Timestamp,
-            e.Level.ToString(),
-            category,
-            e.RenderMessage(formatProvider),
-            e.Exception?.ToString());
+            record.Timestamp,
+            record.LogLevel.ToString(),
+            record.CategoryName ?? string.Empty,
+            record.FormattedMessage ?? record.Body ?? string.Empty,
+            record.Exception?.ToString());
     }
 }
 ```
 
-The sink is instantiated in the Serilog config (6.1.2) with the DI-resolved `LogBroadcaster` — it is not itself a DI service.
+> Confirm `LogRecord`'s exact property names (`FormattedMessage` vs `Body`, `CategoryName`) against the installed `OpenTelemetry.Api`/`OpenTelemetry` package version — these have shifted slightly across releases.
+
+Processors run for every log record regardless of exporter — adding `BroadcastLogProcessor` alongside the OTLP exporter (6.1.2) does not affect what gets shipped to Loki; it's a second, independent consumer of the same pipeline.
 
 ---
 
@@ -215,7 +235,7 @@ The sink is instantiated in the Serilog config (6.1.2) with the DI-resolved `Log
 
 ### 6.3.1 — Log endpoints (in API project)
 
-Create `src/Backend/Document-Rag.Api/Endpoints/LogEndpoints.cs`:
+Create `src/Backend/Document-Rag.Api/Endpoints/LogEndpoints.cs` — unchanged from a Serilog-based design, since it only ever talked to `LogBroadcaster`:
 
 ```csharp
 using System.Text.Json;
@@ -274,13 +294,14 @@ Map it in `Program.cs`: `app.MapLogEndpoints();`
 
 ## Sub-phase 6.4 — Instrument the application
 
-> **Delivers:** meaningful logs across the whole system via injected `ILogger<T>`. · **Depends on:** 6.1; touches services/endpoints from Phases 2–4. · **Checkpoint:** uploading a document and asking a question produces an informative trail across ingestion → search → chat.
+> **Delivers:** meaningful logs across the whole system via injected `ILogger<T>`. · **Depends on:** 6.1; touches services/endpoints from Phases 2–4. · **Checkpoint:** uploading a document and asking a question produces an informative trail across ingestion → search → chat, visible both in the app's `/logs` page and in Grafana/Loki.
 
-Inject `ILogger<T>` (constructor injection — DI) into every service and add structured log statements. Log *whenever it helps an operator understand what happened*:
+Inject `ILogger<T>` (constructor injection — DI) into every service and add structured log statements — this part is identical to the Serilog-based plan; only the host wiring underneath changed. Log *whenever it helps an operator understand what happened*:
 
 | Where | Level | What to log |
 |---|---|---|
-| `DocumentIngestionService` | Information | ingest start (`{FileName}`, `{Bytes}`), dedup hit (409), auto-replace, chunk count, embedding batches, tags written, done |
+| `DocumentIngestionService` | Information | ingest start (`{FileName}`, `{Bytes}`), dedup hit (409), auto-replace, semantic chunk count + boundary count, embedding batches, tags written, done |
+| `ChunkingService` | Debug | sentence count per section, computed breakpoint threshold, resulting chunk count |
 | `VectorSearchService` | Information / Debug | tag-matched doc count; chunk count returned; per-chunk distances at Debug |
 | `PromptBuilder` | Information | no-context short-circuit (question had no chunks over threshold) |
 | Chat endpoint | Information | message received, stream start/end, assistant length, title generated |
@@ -290,7 +311,7 @@ Inject `ILogger<T>` (constructor injection — DI) into every service and add st
 | `FileStorageService` | Information | file saved / deleted |
 | Session & document endpoints | Information | create / rename / delete |
 
-Use structured templates (not string interpolation) so properties are captured:
+Use structured templates (not string interpolation) so properties are captured — OpenTelemetry preserves these as structured attributes on the exported `LogRecord`, the same way Serilog preserved them as event properties:
 ```csharp
 public class DocumentIngestionService(
     AppDbContext db,
@@ -316,17 +337,85 @@ catch (Exception ex)
 }
 ```
 
-`app.UseSerilogRequestLogging()` (from 6.1) already emits one summary line per HTTP request, so endpoints don't each need to log "request received".
+The request-logging middleware (6.1.2) already emits one summary line per HTTP request, so endpoints don't each need to log "request received".
 
 > These edits add an `ILogger<T>` constructor parameter to services defined in earlier phases — additive only; DI supplies the logger automatically.
 
 ---
 
-## Sub-phase 6.5 — Frontend /logs page & nav
+## Sub-phase 6.5 — Loki + Grafana infra
+
+> **Delivers:** the `alloy`/`loki`/`grafana` services added to `docker-compose.yml`, wired so the API's OTLP export lands in Loki and is queryable in Grafana. · **Depends on:** 6.1 (OTLP exporter configured). · **Checkpoint:** `docker-compose up` brings up the whole log pipeline; a log line emitted by the API is visible in Grafana's Explore view within a few seconds.
+
+### 6.5.1 — Alloy config
+
+Create `src/Backend/otel/alloy-config.alloy` (Grafana Alloy's config format) — receives OTLP over HTTP and forwards logs to Loki:
+
+```
+otelcol.receiver.otlp "default" {
+  http {}
+  output {
+    logs = [otelcol.exporter.loki.default.input]
+  }
+}
+
+otelcol.exporter.loki "default" {
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+```
+
+### 6.5.2 — docker-compose.yml additions
+
+Extend the `docker-compose.yml` from Phase 1 with:
+
+```yaml
+  alloy:
+    image: grafana/alloy:latest
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./src/Backend/otel/alloy-config.alloy:/etc/alloy/config.alloy:ro
+    ports:
+      - "4318:4318"    # OTLP HTTP receiver — the API's Otel__OtlpEndpoint target
+    depends_on:
+      - loki
+
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - "3100:3100"
+    volumes:
+      - loki_data:/loki
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"    # MVP/local-only convenience — no auth needed for a single local user
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - loki
+```
+
+Add `loki_data` and `grafana_data` to the top-level `volumes:` block. Set the API's `Otel__OtlpEndpoint` to `http://alloy:4318` in its `environment:` block.
+
+Grafana needs Loki added as a data source once (Explore → add data source → Loki → URL `http://loki:3100`) — this is a one-time manual step for the MVP; automating it via Grafana's provisioning config is a reasonable follow-up but not required to see logs.
+
+---
+
+## Sub-phase 6.6 — Frontend /logs page & nav
 
 > **Delivers:** a `logService`, the `/logs` route + page, and a header nav menu. · **Depends on:** Phase 5 (shell, routing, services), 6.3. · **Checkpoint:** `/logs` is reachable from the nav, streams entries live, color-codes by level, auto-scrolls, and filters by level.
 
-### 6.5.1 — Log service (in `src/services/`)
+### 6.6.1 — Log service (in `src/services/`)
 
 Create `src/services/logService.ts`:
 
@@ -336,7 +425,7 @@ import { http } from "./http";
 export interface LogEntry {
   sequence: number;
   timestamp: string;
-  level: string;       // "Information" | "Warning" | "Error" | "Debug" | "Verbose"
+  level: string;       // "Information" | "Warning" | "Error" | "Debug" | "Trace"
   category: string;
   message: string;
   exception?: string | null;
@@ -358,7 +447,7 @@ export const logService = {
 
 EventSource is fine here (unlike the chat stream) because `/logs/stream` is a plain `GET` with no body or custom headers — and it auto-reconnects, which is exactly what a log tail wants.
 
-### 6.5.2 — Route + nav menu (touches Phase 5 shell)
+### 6.6.2 — Route + nav menu (touches Phase 5 shell)
 
 Add the route under `RootLayout` in `routes.tsx`:
 ```tsx
@@ -379,7 +468,7 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
 </nav>
 ```
 
-### 6.5.3 — LogsPage (in `src/pages/`)
+### 6.6.3 — LogsPage (in `src/pages/`)
 
 Create `src/pages/LogsPage.tsx`. Subscribe on mount, accumulate (cap last 1000), render in a shadcn `ScrollArea`:
 
@@ -396,7 +485,7 @@ const levelColor: Record<string, string> = {
   Warning: "text-amber-500",
   Information: "text-foreground",
   Debug: "text-muted-foreground",
-  Verbose: "text-muted-foreground",
+  Trace: "text-muted-foreground",
 };
 
 export function LogsPage() {
@@ -442,19 +531,6 @@ export function LogsPage() {
 }
 ```
 
-**Beautiful + responsive:** monospace rows, per-level color, timestamp + category, level-filter buttons, clear, auto-scroll to newest. Lives inside the responsive shell — full-width on mobile, beside the (collapsed) sidebar on desktop. Level colors use Tailwind utilities for *data* coloring (errors red, warnings amber); theming still flows through tokens, and there is no manual CSS.
+**Beautiful + responsive:** monospace rows, per-level color, timestamp + category, level-filter buttons, clear, auto-scroll to newest. Lives inside the responsive shell — full-width on mobile, beside the (collapsed) sidebar on desktop. Level colors use Tailwind utilities for *data* coloring (errors red, warnings amber); theming still flows through tokens, and there is no manual CSS. The 1000-entry cap here is just the in-app quick-tail buffer — full history lives in Loki, queryable from Grafana without a cap.
 
 > Auto-scroll refinement (optional): pause auto-scroll when the user scrolls up, resume when they return to the bottom.
-
----
-
-## Verify Phase 6 Complete
-
-- [ ] **(6.1)** `ILogger<T>` resolves via DI in services/endpoints; entries appear in the console
-- [ ] **(6.1)** Rolling log files are written under `logs/` (e.g. `logs/document-rag-YYYYMMDD.log`)
-- [ ] **(6.3)** `curl --no-buffer http://localhost:5000/logs/stream` streams new entries live as they happen
-- [ ] **(6.3)** `GET /logs?since=0` returns recent entries plus a numeric `cursor`
-- [ ] **(6.4)** Uploading a document and asking a question produce informative logs across ingestion → search → chat
-- [ ] **(6.4)** Tag/title generation failures log a `Warning` (the empty `catch` blocks are gone)
-- [ ] **(6.5)** `/logs` is reachable from the header nav menu; active route highlighted; responsive
-- [ ] **(6.5)** Logs stream live into the page, color-coded by level, auto-scrolling; the level filter and clear work

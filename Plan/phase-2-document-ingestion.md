@@ -1,7 +1,7 @@
 # Phase 2 — Document Ingestion Pipeline
 
 ## Goal
-A working `POST /documents/upload` endpoint that: deduplicates by content hash, converts PDF/DOCX/TXT/MD to Markdown, chunks the content, generates embeddings via Microsoft.Extensions.AI + Ollama, and stores everything in SQL Server 2025. Deletion removes chunks and file via cascade.
+A working `POST /documents` endpoint that: deduplicates by content hash, converts PDF/DOCX/TXT/MD to Markdown, semantically chunks the content, generates embeddings via Microsoft.Extensions.AI + Ollama, and stores everything in PostgreSQL + pgvector. Deletion removes chunks and file via cascade.
 
 ---
 
@@ -97,48 +97,58 @@ Register all four in DI as `IEnumerable<IDocumentConverter>`. Create a `Document
 
 ---
 
-## Sub-phase 2.2 — Chunking & embeddings
+## Sub-phase 2.2 — Semantic chunking & embeddings
 
-> **Delivers:** Markdown → ordered chunks, and the embedding-generation pattern used by ingestion. · **Depends on:** 2.1. · **Checkpoint:** a long Markdown string chunks into ~2000-char overlapping pieces; a batch of strings returns embeddings.
+> **Delivers:** Markdown → semantically-bounded ordered chunks, and the embedding-generation pattern used by ingestion. · **Depends on:** 2.1. · **Checkpoint:** a long Markdown string chunks at topic boundaries within each section, respecting min/max size guardrails; a batch of strings returns embeddings.
 
 ### 2.2.1 — Chunking service (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Services/ChunkingService.cs`:
+Create `src/Backend/Document-Rag.Services/Services/ChunkingService.cs`. Unlike fixed-size chunking, this needs the embedding generator — sentence embeddings are what locate the chunk boundaries — so the interface is async and takes it as a dependency:
 
 ```csharp
 public interface IChunkingService
 {
-    IReadOnlyList<string> Chunk(string markdown);
+    Task<IReadOnlyList<string>> ChunkAsync(string markdown);
 }
 ```
 
-Configuration comes from `RagOptions` (ChunkSize = 2000 chars, ChunkOverlap = 400 chars).
+Configuration comes from `RagOptions` (`MinChunkChars` = 300, `MaxChunkChars` = 2500, `BreakpointPercentile` = 0.95). See "Chunking Strategy" in the overview for the full rationale.
 
 **Algorithm:**
-1. Split on markdown headers (`^#{1,3} ` lines) to get header-bounded sections
-2. For each section larger than `ChunkSize`: split further on double newline (`\n\n`)
-3. For any paragraph still larger than `ChunkSize`: split on sentence boundary (`. ` or `.\n`)
-4. Accumulate chunks — when current chunk + next piece > `ChunkSize`, flush and start new chunk with a `ChunkOverlap`-character suffix of the previous chunk as prefix (overlap window)
-5. Return ordered list of chunk strings
+1. **Structural split** — split the markdown on headers (`^#{1,3} ` lines) into header-bounded sections. A chunk never spans two sections.
+2. **Sentence split** — within each section, split into sentences (a simple regex on `. `, `! `, `? `, `\n` is sufficient; this doesn't need to be perfect, just consistent).
+3. **Embed every sentence** in the section, batched, via `IEmbeddingGenerator<string, Embedding<float>>`.
+4. **Compute breakpoints** — cosine distance between each pair of consecutive sentence embeddings within the section. Take the `BreakpointPercentile` (95th) of that section's own distance distribution as the cutoff; any consecutive pair at or above it is a breakpoint (topic shift).
+5. **Group into candidate chunks** — sentences between breakpoints become one candidate chunk, in order.
+6. **Enforce size guardrails** — merge any candidate chunk below `MinChunkChars` into an adjacent candidate; force-split (at the nearest sentence boundary) any candidate chunk above `MaxChunkChars`.
+7. **Carry a 1-sentence overlap** — append the previous chunk's last sentence to the front of the next chunk, as a lightweight continuity aid (semantic grouping already minimizes boundary context loss, so no larger fixed overlap is used).
+8. Return the ordered list of finished chunk strings (sentence embeddings are discarded — they only existed to find boundaries; see 2.2.2 for the embedding actually stored).
 
-No LLM calls during chunking — purely string operations.
+A section with only 1–2 sentences has no meaningful breakpoints — return it as a single chunk without computing distances.
+
+No LLM calls during chunking — only embedding calls (the same `nomic-embed-text` model already used for retrieval).
 
 ### 2.2.2 — Embedding generation (via Microsoft.Extensions.AI)
 
-No separate service class needed — inject `IEmbeddingGenerator<string, Embedding<float>>` (registered in Phase 1 via SK Ollama connector) directly into the ingestion orchestrator.
+Inject `IEmbeddingGenerator<string, Embedding<float>>` (registered in Phase 1) into both `ChunkingService` (for sentence-level breakpoint embeddings, 2.2.1) and the ingestion orchestrator (for the final per-chunk embedding that gets stored).
 
 ```csharp
 using Microsoft.Extensions.AI;
+using Pgvector;
 
 // Single embedding
-ReadOnlyMemory<float> vector = await embeddingGenerator.GenerateEmbeddingVectorAsync(chunkText);
+ReadOnlyMemory<float> vector = await embeddingGenerator.GenerateEmbeddingVectorAsync(text);
 
 // Batch
-GeneratedEmbeddings<Embedding<float>> embeddings = await embeddingGenerator.GenerateAsync(chunkTexts);
-// each embeddings[i].Vector is a ReadOnlyMemory<float>; wrap with new SqlVector<float>(embeddings[i].Vector) for storage
+GeneratedEmbeddings<Embedding<float>> embeddings = await embeddingGenerator.GenerateAsync(texts);
+// each embeddings[i].Vector is a ReadOnlyMemory<float>; wrap with new Vector(embeddings[i].Vector.ToArray()) for storage
 ```
 
-Process chunks in batches of 5 to avoid overwhelming Ollama during large document ingestion.
+Two distinct embedding passes happen per document:
+1. **Sentence-level embeddings** (inside `ChunkingService`, 2.2.1) — used only to find topic-shift boundaries, then discarded.
+2. **Chunk-level embeddings** (in the orchestrator, below) — computed once per *finished* chunk, and this is what's stored in `DocumentChunks.Embedding` and actually retrieved at query time. Re-embedding the finished chunk (rather than reusing/averaging sentence embeddings) keeps the stored vector faithful to the exact text the LLM will see.
+
+Process both passes in batches of 5 to avoid overwhelming Ollama during large document ingestion.
 
 ---
 
@@ -222,10 +232,10 @@ public class DocumentIngestionService(
         db.Documents.Add(document);
         await db.SaveChangesAsync();
 
-        // 7. Chunk
-        var chunks = chunkingService.Chunk(markdown);
+        // 7. Chunk semantically (chunkingService embeds every sentence internally to find topic breakpoints)
+        var chunks = await chunkingService.ChunkAsync(markdown);
 
-        // 8. Embed in batches of 5
+        // 8. Re-embed each finished chunk (not the sentence embeddings used to find boundaries) in batches of 5
         var allChunks = new List<DocumentChunk>();
         foreach (var batch in chunks.Chunk(5))
         {
@@ -237,7 +247,7 @@ public class DocumentIngestionService(
                     DocumentId = document.Id,
                     ChunkIndex = allChunks.Count,
                     Content = batch[i],
-                    Embedding = new SqlVector<float>(embeddings[i].Vector)
+                    Embedding = new Vector(embeddings[i].Vector.ToArray())
                 });
             }
         }
@@ -261,16 +271,18 @@ public class DocumentIngestionService(
 
 ### 2.4.1 — Tag generation service (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Services/TagGenerationService.cs`. After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `json` column directly on the `Document` row (SQL Server 2025 native `json` type, not `NVARCHAR(MAX)`). A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
+Create `src/Backend/Document-Rag.Services/Services/TagGenerationService.cs`. After chunks are stored, generate document-level tags using the LLM. Tags are stored as a native `jsonb` column directly on the `Document` row. A single centroid embedding (average of all tag embeddings) is also stored on the `Document` row for semantic pre-filtering during search.
 
-No separate table. EF Core 10 with `UseCompatibilityLevel(170)` maps `List<string>` to the native `json` column type automatically — the database engine validates JSON on every write, so malformed payloads are rejected at the DB level without any application-side validation.
+This is a one-shot utility call (not a multi-turn conversation), so it uses the raw `IChatClient` directly rather than the MAF agent — MAF's thread/conversation-state features (Phase 3) don't add anything here.
+
+No separate table. EF Core 10 maps `List<string>` to the native `jsonb` column type automatically — the database engine validates JSON on every write, so malformed payloads are rejected at the DB level without any application-side validation.
 
 ```csharp
 public class TagGenerationService(
     IChatClient chatClient,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator)
 {
-    public async Task<(List<string> Tags, SqlVector<float>? Centroid)> GenerateAsync(string markdown)
+    public async Task<(List<string> Tags, Vector? Centroid)> GenerateAsync(string markdown)
     {
         var excerpt = markdown.Length > 2000 ? markdown[..2000] : markdown;
 
@@ -312,7 +324,7 @@ public class TagGenerationService(
         return (tags, centroid);
     }
 
-    private static SqlVector<float> ComputeCentroid(GeneratedEmbeddings<Embedding<float>> embeddings)
+    private static Vector ComputeCentroid(GeneratedEmbeddings<Embedding<float>> embeddings)
     {
         var dims = embeddings[0].Vector.Length;
         var centroid = new float[dims];
@@ -324,7 +336,7 @@ public class TagGenerationService(
         }
         for (var i = 0; i < dims; i++)
             centroid[i] /= embeddings.Count;
-        return new SqlVector<float>(centroid);
+        return new Vector(centroid);
     }
 }
 ```
@@ -355,10 +367,12 @@ Tags are non-critical — if tag generation fails, log a warning and continue. T
 Create `src/Backend/Document-Rag.Api/Endpoints/DocumentEndpoints.cs`. The endpoint is thin — it just calls `DocumentIngestionService` (from Services project) and formats the HTTP response.
 
 ```
-POST /documents/upload
+POST /documents
 Content-Type: multipart/form-data
 Body: file (IFormFile)
 ```
+
+REST: creating a document resource is `POST /documents` (the collection), not an RPC-style `/documents/upload`. The multipart body carries the file; a successful create returns `201 Created` with a `Location` header pointing at the new resource.
 
 No query parameters needed. Same filename → always replaces. Same content → 409.
 
@@ -368,7 +382,7 @@ builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 52_428_800);
 ```
 
 ```csharp
-app.MapPost("/documents/upload", async (
+app.MapPost("/documents", async (
     IFormFile file,
     DocumentIngestionService ingestion) =>
 {
@@ -445,8 +459,8 @@ DELETE /documents/{id}
 ```
 
 ```csharp
-app.MapDelete("/documents/{id:guid}", async (
-    Guid id,
+app.MapDelete("/documents/{id:long}", async (
+    long id,
     AppDbContext db,
     IFileStorageService fileStorage) =>
 {
@@ -505,17 +519,3 @@ This is the only place where services are wired up. Any new project (CLI, backgr
 | Same filename, different content | Auto-replace — no error |
 | Ollama unreachable during embedding | 503 Service Unavailable |
 | Converter fails to parse document | 422 Unprocessable Entity |
-
----
-
-## Verify Phase 2 Complete
-
-- [ ] **(2.5)** Upload a PDF → `Documents` row exists, N `DocumentChunks` rows with non-null `Embedding` values
-- [ ] **(2.3)** Upload the **exact same PDF** again → 409 "already indexed", DB unchanged
-- [ ] **(2.3)** Upload an **updated version** of the same filename (different content) → old document + all its chunks removed, new document indexed, only 1 row in `Documents` for that filename
-- [ ] **(2.1)** Upload DOCX, TXT, MD → each indexes successfully
-- [ ] **(2.5)** Upload `.exe` → 400 Bad Request
-- [ ] **(2.5)** `GET /documents` returns all uploaded docs with correct chunk counts
-- [ ] **(2.5)** `DELETE /documents/{id}` removes Document row, all its chunks (verify 0 orphan chunks in DB), and the file from disk
-- [ ] **(2.5)** After delete, old conversation messages that referenced that document's content are still readable
-- [ ] **(2.4)** Query SSMS: `SELECT TOP 1 * FROM DocumentChunks` — `Embedding` column contains vector data

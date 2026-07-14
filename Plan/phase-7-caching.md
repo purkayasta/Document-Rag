@@ -85,6 +85,8 @@ Create `src/Backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs
 **Expiry:** 1-hour absolute. Conservative; could be indefinite in practice.
 **Key:** SHA-256 of the UTF-8 text bytes, prefixed with `emb:`.
 
+This cache only applies to **query-time** embeddings (the user's question, embedded on every chat request). The sentence-level embeddings computed during semantic chunking (Phase 2) are an ingestion-time cost, run once per document — there's no repeated-call pattern there worth caching.
+
 ```csharp
 namespace Document_Rag.Services.Infrastructure;
 
@@ -100,8 +102,8 @@ public static class EmbeddingCacheHelper
         AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1)
     };
 
-    // Returns the raw float[] — cached as a plain array (not SqlVector, which doesn't
-    // round-trip cleanly through JSON). The caller wraps it: new SqlVector<float>(result).
+    // Returns the raw float[] — cached as a plain array (not Pgvector.Vector, which doesn't
+    // round-trip cleanly through JSON). The caller wraps it: new Vector(result).
     public static async Task<float[]> GetOrGenerateAsync(
         IDistributedCache cache,
         IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
@@ -124,7 +126,7 @@ public static class EmbeddingCacheHelper
 Replace the direct embedding call in the Phase 3 chat endpoint with:
 ```csharp
 var embedding = await EmbeddingCacheHelper.GetOrGenerateAsync(cache, embeddingGenerator, request.Content);
-var queryVector = new SqlVector<float>(embedding);
+var queryVector = new Vector(embedding);
 ```
 
 ---
@@ -171,11 +173,11 @@ public static class SearchCacheHelper
             new DistributedCacheEntryOptions());   // no expiry — version key lives forever
     }
 
-    public static string BuildKey(SqlVector<float> embedding, string version)
+    public static string BuildKey(Vector embedding, string version)
     {
-        // SqlVector<float> exposes its values via .Memory (ReadOnlyMemory<float>) —
-        // confirm the accessor against the installed Microsoft.Data.SqlClient (6.1+).
-        var embBytes = MemoryMarshal.Cast<float, byte>(embedding.Memory.Span).ToArray();
+        // Pgvector.Vector exposes its values via .ToArray() (float[]) —
+        // confirm the accessor against the installed Pgvector version.
+        var embBytes = MemoryMarshal.Cast<float, byte>(embedding.ToArray()).ToArray();
         return $"search:{version}:{Convert.ToHexString(SHA256.HashData(embBytes))}";
     }
 }
@@ -188,7 +190,7 @@ Update `src/Backend/Document-Rag.Services/Services/VectorSearchService.cs` to ac
 ```csharp
 public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOptions<RagOptions> ragOptions)
 {
-    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(SqlVector<float> queryVector)
+    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
     {
         var version = await SearchCacheHelper.GetVersionAsync(cache);
         var key = SearchCacheHelper.BuildKey(queryVector, version);
@@ -196,7 +198,7 @@ public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOpti
         var cached = await cache.GetAsync<IReadOnlyList<ChunkSearchResult>>(key);
         if (cached is not null) return cached;
 
-        var results = /* existing SQL VECTOR_DISTANCE query from Phase 3 */;
+        var results = /* existing pgvector CosineDistance query from Phase 3 */;
 
         await cache.SetAsync(key, results, SearchExpiry);
         return results;
@@ -216,13 +218,3 @@ Add `await SearchCacheHelper.InvalidateAsync(cache)` in two places:
 ## What is NOT cached
 
 LLM responses are not cached. Each request includes the current conversation history, so even the same question asked twice has a different prompt on the second turn. Caching the answer would return responses that ignore the conversation context.
-
----
-
-## Verify Phase 7 Complete
-
-- [ ] **(7.1)** `IDistributedCache` resolves from DI (`AddDistributedMemoryCache()` registered in Phase 1)
-- [ ] **(7.2/7.3)** Ask the same question twice — second response is noticeably faster (embedding + search served from cache)
-- [ ] **(7.3)** Upload a new document, then ask the same question — answer reflects the new document (cache was invalidated)
-- [ ] **(7.3)** Delete a document, then ask a question about it — answer is "I don't have enough information..." (cache was invalidated)
-- [ ] **(7.1)** Swapping `AddDistributedMemoryCache()` for `AddStackExchangeRedisCache(...)` requires no other code changes

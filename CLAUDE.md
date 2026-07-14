@@ -19,3 +19,13 @@ of work.
 
 The design lives in `Plan/` (`overview.md` + `phase-*.md`). Build strictly phase by phase,
 sub-phase by sub-phase, only on explicit approval of each.
+
+## Pattern
+
+Use S.O.L.I.D patterns always here, so that this project became testable out of the box.
+
+## Naming Convention
+
+For the naming convention, give the function name as what it is doing, Like, don't give ListAsync this type of bullshit naming, use c#, javascript, typescript standard function, variable naming convention. Use all the latest syntax for both the languages.
+
+

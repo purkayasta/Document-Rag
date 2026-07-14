@@ -3,6 +3,8 @@
 ## Goal
 Complete session management API so the frontend can show a ChatGPT-like sidebar of past conversations, switch between them, rename, and delete them. The data model and core message saving are already in place from Phases 1–3. This phase adds the remaining CRUD surface.
 
+Everything below is pure CRUD over `Messages`/`Sessions` and is unaffected by the MAF/pgvector changes in earlier phases — the frontend and API surface only ever read `Messages`, never `Sessions.AgentThreadState` directly (that column is internal to the chat endpoint's RAG pipeline, Phase 3).
+
 ## Architecture
 
 All endpoints in Phase 4 are pure CRUD with no complex business logic, so they all go in the API project. No new services needed in this phase.
@@ -47,7 +49,7 @@ app.MapGet("/sessions", async (AppDbContext db) =>
             MessageCount = s.Messages.Count(),
             LastMessage = s.Messages
                 .OrderByDescending(m => m.CreatedAt)
-                .Where(m => m.Role == "assistant")
+                .Where(m => m.Role == MessageRole.Assistant)
                 .Select(m => m.Content.Substring(0, Math.Min(m.Content.Length, 80)))
                 .FirstOrDefault()
         })
@@ -68,7 +70,7 @@ GET /sessions/{sessionId}
 ```
 
 ```csharp
-app.MapGet("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext db) =>
+app.MapGet("/sessions/{sessionId:long}", async (long sessionId, AppDbContext db) =>
 {
     var session = await db.Sessions
         .Include(s => s.Messages.OrderBy(m => m.CreatedAt))
@@ -109,8 +111,8 @@ Body: { "title": "New Title" }
 ```
 
 ```csharp
-app.MapPatch("/sessions/{sessionId:guid}", async (
-    Guid sessionId,
+app.MapPatch("/sessions/{sessionId:long}", async (
+    long sessionId,
     RenameSessionRequest request,
     AppDbContext db) =>
 {
@@ -121,8 +123,7 @@ app.MapPatch("/sessions/{sessionId:guid}", async (
     if (session is null) return Results.NotFound();
 
     session.Title = request.Title.Trim();
-    session.UpdatedAt = DateTime.UtcNow;
-    await db.SaveChangesAsync();
+    await db.SaveChangesAsync();       // AppDbContext stamps UpdatedAt (session is now Modified)
 
     return Results.Ok(new { session.Id, session.Title, session.UpdatedAt });
 });
@@ -139,7 +140,7 @@ DELETE /sessions/{sessionId}
 ```
 
 ```csharp
-app.MapDelete("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext db) =>
+app.MapDelete("/sessions/{sessionId:long}", async (long sessionId, AppDbContext db) =>
 {
     var session = await db.Sessions.FindAsync(sessionId);
     if (session is null) return Results.NotFound();
@@ -151,7 +152,7 @@ app.MapDelete("/sessions/{sessionId:guid}", async (Guid sessionId, AppDbContext 
 });
 ```
 
-No document data is touched — deleting a session only removes the conversation turns.
+No document data is touched — deleting a session only removes the conversation turns. `Sessions.AgentThreadState` (Phase 3) is removed along with the row automatically — it's a plain column, not a separate resource to clean up.
 
 ---
 
@@ -161,7 +162,7 @@ No document data is touched — deleting a session only removes the conversation
 
 ### 4.3.1 — Session UpdatedAt maintenance
 
-Every time a new message is saved (in Phase 3's chat endpoint), `session.UpdatedAt` is set to `DateTime.UtcNow` before `SaveChangesAsync()`. This keeps the session list sorted correctly by activity. Already handled in Phase 3 — included here for completeness.
+`session.UpdatedAt` is maintained automatically by `AppDbContext` (Phase 1, 1.3.3) whenever the session row is in the `Modified` state at `SaveChangesAsync()`. The chat endpoint (Phase 3) only needs to mark the session modified (`db.Update(session)`) when a new message is added but no scalar on the session itself changed; the timestamp itself is never assigned by hand. This keeps the session list sorted correctly by activity.
 
 ### 4.3.2 — Document delete impact on conversations
 
@@ -185,14 +186,3 @@ When a document is deleted (Phase 2, sub-phase 2.5):
 | DELETE | /sessions/{id} | Delete session + all messages |
 | GET | /sessions/{id}/messages | Messages only (lightweight) |
 | POST | /sessions/{id}/messages | Send message — streams SSE response |
-
----
-
-## Verify Phase 4 Complete
-
-- [ ] **(4.1)** Create 3 sessions, send messages in each — `GET /sessions` returns all 3, ordered most recent first
-- [ ] **(4.1)** `GET /sessions/{id}` returns the session with all messages ordered by `CreatedAt ASC`
-- [ ] **(4.2)** `PATCH /sessions/{id}` updates the title — `GET /sessions` reflects the new title
-- [ ] **(4.2)** `DELETE /sessions/{id}` removes the session — `SELECT * FROM Messages WHERE SessionId = '{id}'` returns 0 rows
-- [ ] **(4.3)** Session title auto-generates from "New Conversation" after first exchange
-- [ ] **(4.3)** Deleting a document does not affect any session's message history

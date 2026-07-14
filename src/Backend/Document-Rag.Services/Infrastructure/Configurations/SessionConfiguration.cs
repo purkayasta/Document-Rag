@@ -1,0 +1,19 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Document_Rag.Services.Models;
+
+namespace Document_Rag.Services.Infrastructure.Configurations;
+
+public sealed class SessionConfiguration(string schema) : BaseEntityConfiguration<Session>(schema)
+{
+    protected override string TableName => "Session";
+
+    protected override void ConfigureEntity(EntityTypeBuilder<Session> builder)
+    {
+        builder.Property(s => s.AgentThreadState).HasColumnType("jsonb");
+        builder.HasMany(s => s.Messages)
+            .WithOne(m => m.Session)
+            .HasForeignKey(m => m.SessionId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

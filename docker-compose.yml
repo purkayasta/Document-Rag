@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: document_rag
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      retries: 10
+      start_period: 10s
+
+  migrator:
+    build:
+      context: ./src/Backend
+      dockerfile: Document-Rag.Migrator/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgres;Database=document_rag;Username=postgres;Password=postgres"
+
+  api:
+    build:
+      context: ./src/Backend
+      dockerfile: Document-Rag.Api/Dockerfile
+    ports:
+      - "5001:8080"   # 5000 is taken by macOS ControlCenter (AirPlay Receiver)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=postgres;Database=document_rag;Username=postgres;Password=postgres"
+      Ollama__BaseUrl: "http://host.docker.internal:11434"
+      Ollama__EmbeddingModel: "nomic-embed-text"
+      Ollama__ChatModel: "phi4-mini"
+      FileStorage__UploadPath: "/app/uploads"
+
+volumes:
+  postgres_data:

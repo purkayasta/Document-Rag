@@ -1,7 +1,7 @@
 # Phase 1 — Backend Foundation
 
 ## Goal
-A running .NET 10 minimal API project wired to SQL Server 2025 (via Docker Compose), EF Core 10, and Microsoft.Extensions.AI with Ollama (via OllamaSharp). All tables created via migration, health check endpoint confirms DB + Ollama connectivity.
+A running .NET 10 minimal API project wired to PostgreSQL + pgvector (via Docker Compose), EF Core 10, and Microsoft.Extensions.AI + Microsoft Agent Framework with Ollama (via Microsoft.Extensions.AI.Ollama). All tables created via migration, health check endpoint confirms DB + Ollama connectivity.
 
 ---
 
@@ -9,7 +9,7 @@ A running .NET 10 minimal API project wired to SQL Server 2025 (via Docker Compo
 
 Before starting, ensure the following are installed on the host:
 - .NET 10 SDK
-- Docker Desktop (for SQL Server 2025 container)
+- Docker Desktop (for the Postgres + pgvector container)
 - Ollama installed and running on `localhost:11434`
 
 Pull required Ollama models:
@@ -62,10 +62,13 @@ Target `net10.0` in all three `.csproj` files.
 
 **To Document-Rag.Services:**
 ```
-Microsoft.EntityFrameworkCore.SqlServer          EF Core 10 + SQL Server provider (VECTOR support)
-Microsoft.Extensions.AI                          IChatClient + IEmbeddingGenerator abstractions + DI helpers
-OllamaSharp                                       Ollama client — implements IChatClient and IEmbeddingGenerator natively
-Microsoft.Extensions.DependencyInjection         DI for ServiceCollectionExtensions
+Npgsql.EntityFrameworkCore.PostgreSQL             EF Core 10 + PostgreSQL provider
+Pgvector                                           .NET vector type (Pgvector.Vector)
+Pgvector.EntityFrameworkCore                       Maps Vector to the pgvector `vector` column type; .CosineDistance() LINQ translation
+Microsoft.Extensions.AI                           IChatClient + IEmbeddingGenerator abstractions + DI helpers
+Microsoft.Agents.AI                                Microsoft Agent Framework — ChatClientAgent, AgentThread (built on Microsoft.Extensions.AI)
+Microsoft.Extensions.AI.Ollama                     First-party Ollama connector (prerelease) — OllamaChatClient (IChatClient) + OllamaEmbeddingGenerator (IEmbeddingGenerator)
+Microsoft.Extensions.DependencyInjection          DI for ServiceCollectionExtensions
 ```
 
 `Microsoft.EntityFrameworkCore.Tools` and `Microsoft.EntityFrameworkCore.Design` are **not needed** — schema is managed by DbUp in the Migrator project, not by EF migrations.
@@ -77,22 +80,27 @@ Microsoft.Extensions.DependencyInjection         DI for ServiceCollectionExtensi
 
 **To Document-Rag.Migrator:**
 ```
-DbUp-SqlServer    DbUp core + SQL Server support
+DbUp-PostgreSQL    DbUp core + PostgreSQL support
 ```
 
-Install the Ollama client and the MEAI abstractions:
+Install the Ollama client, MEAI abstractions, and MAF:
 ```
-dotnet add package OllamaSharp --project src/Backend/Document-Rag.Services
+dotnet add package Microsoft.Extensions.AI.Ollama --prerelease --project src/Backend/Document-Rag.Services
 dotnet add package Microsoft.Extensions.AI --project src/Backend/Document-Rag.Services
+dotnet add package Microsoft.Agents.AI --project src/Backend/Document-Rag.Services
+dotnet add package Npgsql.EntityFrameworkCore.PostgreSQL --project src/Backend/Document-Rag.Services
+dotnet add package Pgvector.EntityFrameworkCore --project src/Backend/Document-Rag.Services
 ```
 
-No Semantic Kernel packages are needed — this project uses none of SK's orchestration (Kernel, plugins, planners, agents). `OllamaSharp.OllamaApiClient` implements both `IChatClient` and `IEmbeddingGenerator<string, Embedding<float>>` directly.
+No Semantic Kernel packages are needed — this project uses none of SK's orchestration (Kernel, plugins, planners). `Microsoft.Extensions.AI.Ollama`'s `OllamaChatClient` implements `IChatClient` and `OllamaEmbeddingGenerator` implements `IEmbeddingGenerator<string, Embedding<float>>` directly, and MAF's `ChatClientAgent` wraps that same `IChatClient` — no separate model client is needed for the agent layer.
+
+> **MAF is a preview-stage package** — pin the exact version installed and confirm the extension method names (`CreateAIAgent`, `AgentThread` shape) against it; the samples in this plan reflect the framework's documented shape at time of writing, but preview APIs can shift between releases.
 
 ---
 
 ## Sub-phase 1.2 — Database schema & migrator
 
-> **Delivers:** the DbUp console app that owns the schema, embedded SQL scripts, and the ability to apply them. · **Depends on:** 1.1. · **Checkpoint:** running the migrator against a local SQL Server creates all 4 tables + `SchemaVersions`, and is idempotent on re-run.
+> **Delivers:** the DbUp console app that owns the schema, embedded SQL scripts, and the ability to apply them. · **Depends on:** 1.1. · **Checkpoint:** running the migrator against a local Postgres creates the `vector` extension, all 4 tables + `SchemaVersions`, and is idempotent on re-run.
 
 The Migrator is a .NET console app that owns schema creation. DbUp runs scripts embedded as resources in alphabetical order, tracks which have run in a `SchemaVersions` table, and is idempotent — safe to re-run on every `docker-compose up`.
 
@@ -105,55 +113,82 @@ Mark all `.sql` files as `EmbeddedResource` in `Document-Rag.Migrator.csproj`:
 </ItemGroup>
 ```
 
-**`src/Backend/Document-Rag.Migrator/Scripts/Tables/0001_InitialSchema.sql`**
+All objects live in a dedicated schema (**`rag`**), never Postgres's default `public`. The schema name is the single source of truth on both sides — DbUp creates and qualifies `rag.*` here, and EF's base configuration passes the same `"rag"` into every `ToTable(name, schema)` (see 1.3.2). Tables are **singular** (`Document`, not `Documents`); the plural stays only on the C# `DbSet<>` properties.
+
+Every table carries the three `BaseEntity` columns — `Id`, `CreatedAt`, `UpdatedAt`. `Id` is a Postgres identity column (`BIGINT GENERATED ALWAYS AS IDENTITY`) — the database assigns it, never the app. The timestamps default to `now()` as a DB-side safety net; the app sets them explicitly on save (1.3.3). The `Role` column uses a native Postgres enum type (`rag.message_role`), not a string.
+
+**`src/Backend/Document-Rag.Migrator/Scripts/01_Tables/0000_Extensions.sql`**
 ```sql
-CREATE TABLE Documents (
-    Id              UNIQUEIDENTIFIER    NOT NULL,
-    FileName        NVARCHAR(500)       NOT NULL,
-    StoredPath      NVARCHAR(1000)      NOT NULL,
-    ContentHash     NVARCHAR(64)        NOT NULL,
-    MarkdownContent NVARCHAR(MAX)       NOT NULL,
-    Tags            json                    NULL,
-    TagsEmbedding   VECTOR(768)             NULL,
-    CreatedAt       DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
-    CONSTRAINT PK_Documents PRIMARY KEY (Id)
+CREATE EXTENSION IF NOT EXISTS vector;   -- installed in public; the vector type is usable unqualified
+CREATE SCHEMA IF NOT EXISTS rag;
+
+-- Native enum type for Message.Role. DO block keeps the script idempotent (CREATE TYPE has no IF NOT EXISTS).
+DO $$ BEGIN
+    CREATE TYPE rag.message_role AS ENUM ('user', 'assistant');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+```
+
+**`src/Backend/Document-Rag.Migrator/Scripts/01_Tables/0001_InitialSchema.sql`**
+```sql
+CREATE TABLE rag.Document (
+    Id              BIGINT          GENERATED ALWAYS AS IDENTITY,
+    FileName        VARCHAR(500)    NOT NULL,
+    StoredPath      VARCHAR(1000)   NOT NULL,
+    ContentHash     VARCHAR(64)     NOT NULL,
+    MarkdownContent TEXT            NOT NULL,
+    Tags            jsonb               NULL,
+    TagsEmbedding   vector(768)         NULL,
+    CreatedAt       TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    UpdatedAt       TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT PK_Document PRIMARY KEY (Id)
 );
 
-CREATE TABLE DocumentChunks (
-    Id          UNIQUEIDENTIFIER    NOT NULL,
-    DocumentId  UNIQUEIDENTIFIER    NOT NULL,
-    ChunkIndex  INT                 NOT NULL,
-    Content     NVARCHAR(MAX)       NOT NULL,
-    Embedding   VECTOR(768)         NOT NULL,
-    CreatedAt   DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
-    CONSTRAINT PK_DocumentChunks PRIMARY KEY (Id),
-    CONSTRAINT FK_DocumentChunks_Documents FOREIGN KEY (DocumentId)
-        REFERENCES Documents (Id) ON DELETE CASCADE
+CREATE TABLE rag.DocumentChunk (
+    Id          BIGINT          GENERATED ALWAYS AS IDENTITY,
+    DocumentId  BIGINT          NOT NULL,
+    ChunkIndex  INT             NOT NULL,
+    Content     TEXT            NOT NULL,
+    Embedding   vector(768)     NOT NULL,
+    CreatedAt   TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    UpdatedAt   TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT PK_DocumentChunk PRIMARY KEY (Id),
+    CONSTRAINT FK_DocumentChunk_Document FOREIGN KEY (DocumentId)
+        REFERENCES rag.Document (Id) ON DELETE CASCADE
 );
 
-CREATE TABLE Sessions (
-    Id        UNIQUEIDENTIFIER    NOT NULL,
-    Title     NVARCHAR(500)       NOT NULL DEFAULT 'New Conversation',
-    CreatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
-    UpdatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
-    CONSTRAINT PK_Sessions PRIMARY KEY (Id)
+CREATE TABLE rag.Session (
+    Id                BIGINT          GENERATED ALWAYS AS IDENTITY,
+    Title             VARCHAR(500)    NOT NULL DEFAULT 'New Conversation',
+    AgentThreadState  jsonb               NULL,
+    CreatedAt         TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    UpdatedAt         TIMESTAMPTZ     NOT NULL DEFAULT now(),
+    CONSTRAINT PK_Session PRIMARY KEY (Id)
 );
 
-CREATE TABLE Messages (
-    Id        UNIQUEIDENTIFIER    NOT NULL,
-    SessionId UNIQUEIDENTIFIER    NOT NULL,
-    Role      NVARCHAR(20)        NOT NULL,
-    Content   NVARCHAR(MAX)       NOT NULL,
-    CreatedAt DATETIME2           NOT NULL DEFAULT GETUTCDATE(),
-    CONSTRAINT PK_Messages PRIMARY KEY (Id),
-    CONSTRAINT FK_Messages_Sessions FOREIGN KEY (SessionId)
-        REFERENCES Sessions (Id) ON DELETE CASCADE
+CREATE TABLE rag.Message (
+    Id        BIGINT              GENERATED ALWAYS AS IDENTITY,
+    SessionId BIGINT              NOT NULL,
+    Role      rag.message_role    NOT NULL,
+    Content   TEXT                NOT NULL,
+    CreatedAt TIMESTAMPTZ         NOT NULL DEFAULT now(),
+    UpdatedAt TIMESTAMPTZ         NOT NULL DEFAULT now(),
+    CONSTRAINT PK_Message PRIMARY KEY (Id),
+    CONSTRAINT FK_Message_Session FOREIGN KEY (SessionId)
+        REFERENCES rag.Session (Id) ON DELETE CASCADE
 );
 ```
 
-**`src/Backend/Document-Rag.Migrator/Scripts/Indexes/0002_Indexes.sql`**
+**`src/Backend/Document-Rag.Migrator/Scripts/02_Indexes/0002_Indexes.sql`**
 ```sql
-CREATE UNIQUE INDEX UX_Documents_ContentHash ON Documents (ContentHash);
+CREATE UNIQUE INDEX UX_Document_ContentHash ON rag.Document (ContentHash);
+
+-- HNSW: approximate nearest-neighbour index, available immediately (no training step like IVFFlat)
+CREATE INDEX IX_DocumentChunk_Embedding ON rag.DocumentChunk
+    USING hnsw (Embedding vector_cosine_ops);
+
+CREATE INDEX IX_Document_TagsEmbedding ON rag.Document
+    USING hnsw (TagsEmbedding vector_cosine_ops);
 ```
 
 ### 1.2.2 — Migrator Program.cs
@@ -170,10 +205,10 @@ var connectionString = args.Length > 0
       ?? throw new InvalidOperationException("Connection string not provided.");
 
 // Create the database if it does not exist
-EnsureDatabase.For.SqlDatabase(connectionString);
+EnsureDatabase.For.PostgresqlDatabase(connectionString);
 
 var upgrader = DeployChanges.To
-    .SqlDatabase(connectionString)
+    .PostgresqlDatabase(connectionString)
     .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly())
     .WithTransactionPerScript()
     .LogToConsole()
@@ -191,7 +226,7 @@ Console.WriteLine("Migration complete.");
 return 0;
 ```
 
-Scripts are discovered and run in alphabetical order by their embedded resource name (`Scripts/Indexes/...` before `Scripts/Tables/...` would be wrong — the `0001`/`0002` prefix plus `Tables` < `Indexes` alphabetically ensures correct order). DbUp records each executed script in `SchemaVersions` — re-running is a no-op for already-applied scripts.
+Scripts are discovered and run in alphabetical order by their embedded resource name. The `01_`/`02_` folder prefixes guarantee `01_Tables` always sorts before `02_Indexes` — relying on `Tables` vs `Indexes` sorting alphabetically on their own would be fragile (`I` < `T`, so a plain `Indexes`/`Tables` split would run index creation before the tables/columns they index exist). Within `01_Tables`, `0000_Extensions.sql` runs before `0001_InitialSchema.sql` so the `vector` type exists before it's used in a column definition. DbUp records each executed script in `SchemaVersions` — re-running is a no-op for already-applied scripts.
 
 ### 1.2.3 — Migrator Dockerfile
 
@@ -221,7 +256,7 @@ Schema is managed entirely by the Migrator project. No `dotnet ef migrations` co
 
 To apply schema locally (outside Docker), run the Migrator directly:
 ```
-dotnet run --project src/Backend/Document-Rag.Migrator -- "Server=localhost;Database=Document-Rag;Trusted_Connection=True;TrustServerCertificate=True"
+dotnet run --project src/Backend/Document-Rag.Migrator -- "Host=localhost;Database=document_rag;Username=postgres;Password=postgres"
 ```
 
 In Docker (sub-phase 1.6), `docker-compose up` runs the migrator container first and the API waits for it to exit successfully before starting.
@@ -234,72 +269,176 @@ In Docker (sub-phase 1.6), `docker-compose up` runs the migrator container first
 
 ### 1.3.1 — Entity models (in Services project)
 
-Create in `src/Backend/Document-Rag.Services/Models/`. All entities use `Guid.CreateVersion7()` as the default ID — sequential, time-ordered, better for SQL Server B-tree indexes than random v4 GUIDs.
+Create in `src/Backend/Document-Rag.Services/Models/`. Every entity derives from a shared `BaseEntity` that owns the three columns common to all tables — `Id`, `CreatedAt`, `UpdatedAt`. None of them are ever set by hand in business code: `Id` is an **incremental identity** generated entirely by Postgres (`BIGINT GENERATED ALWAYS AS IDENTITY`) — the app never assigns it — and the two timestamps are stamped automatically on save by the `AppDbContext` (1.3.3). Entities themselves stay focused on their own fields.
 
-Vector columns use `SqlVector<float>` (namespace `Microsoft.Data.SqlTypes`, shipped with `Microsoft.Data.SqlClient` — pulled in transitively by the EF SqlServer provider). This is EF Core 10's mapping type for the SQL Server 2025 `vector` column; a plain `float[]` does **not** map to a `vector` column.
+Vector columns use `Pgvector.Vector` (namespace `Pgvector`, from the `Pgvector` package). This is `Pgvector.EntityFrameworkCore`'s mapping type for the pgvector `vector` column; a plain `float[]` does **not** map to a `vector` column.
+
+**BaseEntity.cs**
+```csharp
+public abstract class BaseEntity
+{
+    public long Id { get; set; }             // DB-generated identity (bigint) — never set in code
+    public DateTime CreatedAt { get; set; }  // set once, on insert (1.3.3)
+    public DateTime UpdatedAt { get; set; }  // set on insert and every update (1.3.3)
+}
+```
+
+**MessageRole.cs** — the `Role` column is a real Postgres enum type (`rag.message_role`), not a string. Npgsql's default snake-case translator maps `MessageRole.User` → `'user'` and `MessageRole.Assistant` → `'assistant'`.
+```csharp
+public enum MessageRole
+{
+    User,
+    Assistant
+}
+```
 
 **Document.cs**
 ```csharp
-public class Document
+public class Document : BaseEntity
 {
-    public Guid Id { get; set; } = Guid.CreateVersion7();
     public string FileName { get; set; } = string.Empty;
     public string StoredPath { get; set; } = string.Empty;
     public string ContentHash { get; set; } = string.Empty;  // SHA-256 hex
     public string MarkdownContent { get; set; } = string.Empty;
-    public List<string> Tags { get; set; } = [];                // JSON array — SQL Server native JSON
-    public SqlVector<float>? TagsEmbedding { get; set; }        // centroid of all tag embeddings → VECTOR(768); null until tags generated
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public List<string> Tags { get; set; } = [];                // JSON array — Postgres native jsonb
+    public Vector? TagsEmbedding { get; set; }                  // centroid of all tag embeddings → vector(768); null until tags generated
     public ICollection<DocumentChunk> Chunks { get; set; } = [];
 }
 ```
 
 **DocumentChunk.cs**
 ```csharp
-public class DocumentChunk
+public class DocumentChunk : BaseEntity
 {
-    public Guid Id { get; set; } = Guid.CreateVersion7();
-    public Guid DocumentId { get; set; }
+    public long DocumentId { get; set; }
     public Document Document { get; set; } = null!;
     public int ChunkIndex { get; set; }
     public string Content { get; set; } = string.Empty;
-    public SqlVector<float> Embedding { get; set; }   // mapped to VECTOR(768)
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public Vector Embedding { get; set; } = null!;   // mapped to vector(768)
 }
 ```
 
 **Session.cs**
 ```csharp
-public class Session
+public class Session : BaseEntity
 {
-    public Guid Id { get; set; } = Guid.CreateVersion7();
     public string Title { get; set; } = "New Conversation";
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public string? AgentThreadState { get; set; }               // serialized MAF AgentThread (jsonb) — see Phase 3
     public ICollection<Message> Messages { get; set; } = [];
 }
 ```
 
 **Message.cs**
 ```csharp
-public class Message
+public class Message : BaseEntity
 {
-    public Guid Id { get; set; } = Guid.CreateVersion7();
-    public Guid SessionId { get; set; }
+    public long SessionId { get; set; }
     public Session Session { get; set; } = null!;
-    public string Role { get; set; } = string.Empty;    // "user" or "assistant"
+    public MessageRole Role { get; set; }                // Postgres enum rag.message_role
     public string Content { get; set; } = string.Empty;
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 ```
 
-### 1.3.2 — AppDbContext (in Services project)
+### 1.3.2 — EF Core configurations (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Infrastructure/AppDbContext.cs`:
+Two things every table shares — the singular `ToTable(name, schema)` mapping and the three `BaseEntity` columns — live in one abstract base configuration, so no per-entity config repeats them. The base takes the **schema name** as a constructor argument (never hardcodes `public`); each derived config supplies only its singular table name and its own columns/relationships.
+
+Create in `src/Backend/Document-Rag.Services/Infrastructure/Configurations/`.
+
+**BaseEntityConfiguration.cs**
+```csharp
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Document_Rag.Services.Models;
+
+namespace Document_Rag.Services.Infrastructure.Configurations;
+
+public abstract class BaseEntityConfiguration<TEntity>(string schema)
+    : IEntityTypeConfiguration<TEntity> where TEntity : BaseEntity
+{
+    protected abstract string TableName { get; }   // singular, e.g. "Document"
+
+    public void Configure(EntityTypeBuilder<TEntity> builder)
+    {
+        builder.ToTable(TableName, schema);                          // schema comes from the base — never "public"
+        builder.HasKey(e => e.Id);
+        builder.Property(e => e.Id).ValueGeneratedOnAdd();           // Postgres identity — DB assigns it, EF reads it back
+        builder.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
+        builder.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
+        ConfigureEntity(builder);
+    }
+
+    protected abstract void ConfigureEntity(EntityTypeBuilder<TEntity> builder);
+}
+```
+
+**DocumentConfiguration.cs**
+```csharp
+public sealed class DocumentConfiguration(string schema) : BaseEntityConfiguration<Document>(schema)
+{
+    protected override string TableName => "Document";
+
+    protected override void ConfigureEntity(EntityTypeBuilder<Document> builder)
+    {
+        builder.Property(d => d.Tags).HasColumnType("jsonb");
+        builder.Property(d => d.TagsEmbedding).HasColumnType("vector(768)");
+        builder.HasIndex(d => d.ContentHash).IsUnique();
+        builder.HasMany(d => d.Chunks)
+            .WithOne(c => c.Document)
+            .HasForeignKey(c => c.DocumentId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+```
+
+**DocumentChunkConfiguration.cs**
+```csharp
+public sealed class DocumentChunkConfiguration(string schema) : BaseEntityConfiguration<DocumentChunk>(schema)
+{
+    protected override string TableName => "DocumentChunk";
+
+    protected override void ConfigureEntity(EntityTypeBuilder<DocumentChunk> builder) =>
+        builder.Property(c => c.Embedding).HasColumnType("vector(768)");
+}
+```
+
+**SessionConfiguration.cs**
+```csharp
+public sealed class SessionConfiguration(string schema) : BaseEntityConfiguration<Session>(schema)
+{
+    protected override string TableName => "Session";
+
+    protected override void ConfigureEntity(EntityTypeBuilder<Session> builder)
+    {
+        builder.Property(s => s.AgentThreadState).HasColumnType("jsonb");
+        builder.HasMany(s => s.Messages)
+            .WithOne(m => m.Session)
+            .HasForeignKey(m => m.SessionId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+```
+
+**MessageConfiguration.cs**
+```csharp
+public sealed class MessageConfiguration(string schema) : BaseEntityConfiguration<Message>(schema)
+{
+    protected override string TableName => "Message";
+
+    protected override void ConfigureEntity(EntityTypeBuilder<Message> builder) =>
+        builder.Property(m => m.Role).HasColumnType("rag.message_role");  // maps to the Postgres enum type
+}
+```
+
+### 1.3.3 — AppDbContext (in Services project)
+
+Create `src/Backend/Document-Rag.Services/Infrastructure/AppDbContext.cs`. It owns the single schema constant (fed to every configuration), applies the configs, and stamps the `BaseEntity` timestamps on every save — `CreatedAt` once on insert, `UpdatedAt` on insert **and** every update — so business code never touches them:
 
 ```csharp
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    public const string Schema = "rag";   // single source of truth; mirrors the DbUp scripts (1.2.1)
+
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<Session> Sessions => Set<Session>();
@@ -307,39 +446,54 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // DbUp owns the schema — these calls tell EF the column types that already exist
-        modelBuilder.Entity<Document>()
-            .Property(d => d.Tags)
-            .HasColumnType("json");
+        // DbUp owns the schema; HasPostgresExtension just declares the extension in EF's model (no-op here).
+        modelBuilder.HasPostgresExtension("vector");
 
-        modelBuilder.Entity<Document>()
-            .Property(d => d.TagsEmbedding)
-            .HasColumnType("vector(768)");
+        // Declare the Postgres enum type (created by DbUp) so EF knows about it.
+        // Runtime serialization is wired on the data source with MapEnum (see 1.4.2).
+        modelBuilder.HasPostgresEnum<MessageRole>(Schema, "message_role");
 
-        modelBuilder.Entity<DocumentChunk>()
-            .Property(c => c.Embedding)
-            .HasColumnType("vector(768)");
+        modelBuilder.ApplyConfiguration(new DocumentConfiguration(Schema));
+        modelBuilder.ApplyConfiguration(new DocumentChunkConfiguration(Schema));
+        modelBuilder.ApplyConfiguration(new SessionConfiguration(Schema));
+        modelBuilder.ApplyConfiguration(new MessageConfiguration(Schema));
+    }
 
-        modelBuilder.Entity<Document>()
-            .HasIndex(d => d.ContentHash)
-            .IsUnique();
+    public override int SaveChanges()
+    {
+        StampTimestamps();
+        return base.SaveChanges();
+    }
 
-        modelBuilder.Entity<DocumentChunk>()
-            .HasOne(c => c.Document)
-            .WithMany(d => d.Chunks)
-            .HasForeignKey(c => c.DocumentId)
-            .OnDelete(DeleteBehavior.Cascade);
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        StampTimestamps();
+        return base.SaveChangesAsync(cancellationToken);
+    }
 
-        modelBuilder.Entity<Message>()
-            .HasOne(m => m.Session)
-            .WithMany(s => s.Messages)
-            .HasForeignKey(m => m.SessionId)
-            .OnDelete(DeleteBehavior.Cascade);
+    private void StampTimestamps()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var entry in ChangeTracker.Entries<BaseEntity>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedAt = now;
+                entry.Entity.UpdatedAt = now;
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                entry.Entity.UpdatedAt = now;
+                entry.Property(e => e.CreatedAt).IsModified = false;   // preserve the original insert time
+            }
+        }
     }
 }
 ```
 
-### 1.3.3 — Typed options (in Services project)
+Because `UpdatedAt` is stamped here whenever an entity is `Modified`, the manual `session.UpdatedAt = DateTime.UtcNow` assignments in Phases 3–4 become redundant for any session that is itself modified in the same unit of work. Where a session must be bumped purely because a *child* `Message` was added (no scalar change on the session row), still touch the session so it enters the `Modified` state — the stamp only fires on tracked state changes.
+
+### 1.3.4 — Typed options (in Services project)
 
 Create `src/Backend/Document-Rag.Services/Options/` with these files:
 
@@ -360,8 +514,9 @@ public class FileStorageOptions
 public class RagOptions
 {
     public int TopK { get; set; } = 5;
-    public int ChunkSize { get; set; } = 2000;           // characters (~500 tokens)
-    public int ChunkOverlap { get; set; } = 400;         // characters (~100 tokens)
+    public int MinChunkChars { get; set; } = 300;            // candidate chunks below this are merged into a neighbor
+    public int MaxChunkChars { get; set; } = 2500;           // hard ceiling — force-split at nearest sentence boundary above this
+    public double BreakpointPercentile { get; set; } = 0.95; // sentence-distance percentile that marks a topic-shift breakpoint
     public float RelevanceThreshold { get; set; } = 0.5f;    // cosine distance cutoff; chunks above this are discarded
     public float TagMatchThreshold { get; set; } = 0.3f;     // tag distance cutoff; tags above this are ignored in pre-filter
     public int MaxHistoryTokens { get; set; } = 3500;        // conversation-history budget; trimmed newest-first (see KT/context-window.html)
@@ -373,7 +528,7 @@ public class RagOptions
 
 ## Sub-phase 1.4 — Configuration & composition
 
-> **Delivers:** `appsettings.json` and the single DI entry point (`AddApplicationServices`) wiring DB context, Ollama clients, and cache. · **Depends on:** 1.3. · **Checkpoint:** Services + API compile; DI graph resolves at startup.
+> **Delivers:** `appsettings.json` and the single DI entry point (`AddApplicationServices`) wiring DB context, Ollama clients, MAF agent, and cache. · **Depends on:** 1.3. · **Checkpoint:** Services + API compile; DI graph resolves at startup.
 
 ### 1.4.1 — appsettings.json (in API project)
 
@@ -382,7 +537,7 @@ Create `src/Backend/Document-Rag.Api/appsettings.json`:
 ```json
 {
   "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost;Database=Document-Rag;Trusted_Connection=True;TrustServerCertificate=True"
+    "DefaultConnection": "Host=localhost;Database=document_rag;Username=postgres;Password=postgres"
   },
   "Ollama": {
     "BaseUrl": "http://localhost:11434",
@@ -395,8 +550,9 @@ Create `src/Backend/Document-Rag.Api/appsettings.json`:
   },
   "Rag": {
     "TopK": 5,
-    "ChunkSize": 2000,
-    "ChunkOverlap": 400,
+    "MinChunkChars": 300,
+    "MaxChunkChars": 2500,
+    "BreakpointPercentile": 0.95,
     "RelevanceThreshold": 0.5,
     "TagMatchThreshold": 0.3,
     "MaxHistoryTokens": 3500,
@@ -416,7 +572,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
-using OllamaSharp;
+using Microsoft.Agents.AI;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Options;
 
@@ -431,27 +587,39 @@ public static class ServiceCollectionExtensions
         services.Configure<FileStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<RagOptions>(configuration.GetSection("Rag"));
 
-        // UseCompatibilityLevel(170) is still required at runtime so EF can read/write
-        // the native json and vector columns that DbUp created
-        services.AddDbContext<AppDbContext>(opt =>
-            opt.UseSqlServer(
-                configuration.GetConnectionString("DefaultConnection"),
-                sqlOpts => sqlOpts.UseCompatibilityLevel(170)));
+        // Build an Npgsql data source that maps both the pgvector type and the rag.message_role
+        // enum. Enum mapping must be registered on the data source (ADO layer), not just in the
+        // EF model — HasPostgresEnum (1.3.3) tells EF; MapEnum tells the driver how to (de)serialize it.
+        var dataSourceBuilder = new NpgsqlDataSourceBuilder(
+            configuration.GetConnectionString("DefaultConnection"));
+        dataSourceBuilder.UseVector();                              // Pgvector.Npgsql — ADO-level vector support
+        dataSourceBuilder.MapEnum<MessageRole>("rag.message_role"); // default snake_case translator → 'user'/'assistant'
+        var dataSource = dataSourceBuilder.Build();
 
-        // Ollama via Microsoft.Extensions.AI — OllamaSharp implements both IChatClient
-        // and IEmbeddingGenerator<string, Embedding<float>> natively. No Semantic Kernel.
+        services.AddDbContext<AppDbContext>(opt =>
+            opt.UseNpgsql(dataSource, npgsqlOpts => npgsqlOpts.UseVector()));   // EF-level vector column mapping
+
+        // Ollama via Microsoft.Extensions.AI.Ollama — OllamaChatClient implements IChatClient
+        // and OllamaEmbeddingGenerator implements IEmbeddingGenerator<string, Embedding<float>>
+        // natively. First-party, prerelease. No Semantic Kernel.
         var ollamaOptions = configuration.GetSection("Ollama").Get<OllamaOptions>()!;
         var ollamaUri = new Uri(ollamaOptions.BaseUrl);
 
-        // Standalone client for the health check (ListLocalModelsAsync).
-        services.AddSingleton<OllamaApiClient>(_ => new OllamaApiClient(ollamaUri));
+        // Plain HttpClient for the health check (GET /api/tags — see HealthEndpoints).
+        services.AddHttpClient();
 
-        // A client is bound to a single model, so register one per capability.
-        services.AddChatClient(
-            new OllamaApiClient(ollamaUri) { SelectedModel = ollamaOptions.ChatModel });
+        var chatClient = new OllamaChatClient(ollamaUri, modelId: ollamaOptions.ChatModel);
+
+        services.AddChatClient(chatClient);
 
         services.AddEmbeddingGenerator(
-            new OllamaApiClient(ollamaUri) { SelectedModel = ollamaOptions.EmbeddingModel });
+            new OllamaEmbeddingGenerator(ollamaUri, modelId: ollamaOptions.EmbeddingModel));
+
+        // Microsoft Agent Framework — wraps the same chat client. Static, hard-anti-hallucination
+        // rules live in `instructions` (never change per-turn); per-turn RAG context is passed
+        // alongside the user message at RunStreamingAsync time (Phase 3).
+        services.AddSingleton<AIAgent>(_ => chatClient.CreateAIAgent(
+            instructions: PromptBuilder.StaticInstructions));
 
         // Distributed cache — in-memory for now, swap to Redis by one line change
         services.AddDistributedMemoryCache();
@@ -466,7 +634,7 @@ public static class ServiceCollectionExtensions
 }
 ```
 
-> **Verify method names against the installed packages.** `AddChatClient` / `AddEmbeddingGenerator` are the Microsoft.Extensions.AI DI helpers; `OllamaApiClient.SelectedModel` is the OllamaSharp model selector (its constructor also accepts a default model: `new OllamaApiClient(uri, model)`). Confirm `AddEmbeddingGenerator` resolves `IEmbeddingGenerator<string, Embedding<float>>` (float, not double). No `SKEXP0070` suppression is needed — Semantic Kernel is no longer referenced.
+> **Verify method/type names against the installed packages.** `AddChatClient` / `AddEmbeddingGenerator` are the Microsoft.Extensions.AI DI helpers; `OllamaChatClient` / `OllamaEmbeddingGenerator` are `Microsoft.Extensions.AI.Ollama`'s types (prerelease — confirm the `(Uri, modelId:)` constructor signature against the installed version). `UseVector()` is `Pgvector.EntityFrameworkCore`'s Npgsql option-builder extension. `CreateAIAgent` / `AIAgent` are Microsoft Agent Framework's entry points (`Microsoft.Agents.AI`) — confirm the exact signature against the installed preview version. Confirm `AddEmbeddingGenerator` resolves `IEmbeddingGenerator<string, Embedding<float>>` (float, not double). No `SKEXP0070` suppression is needed — Semantic Kernel is not referenced.
 
 ---
 
@@ -505,8 +673,8 @@ No `MigrateAsync` call — schema is applied by the Migrator container before th
 Create `src/Backend/Document-Rag.Api/Endpoints/HealthEndpoints.cs`. The `GET /health` checks DB connectivity and Ollama model availability:
 
 ```csharp
+using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
-using OllamaSharp;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Options;
 
@@ -514,17 +682,22 @@ namespace Document_Rag.Api.Endpoints;
 
 public static class HealthEndpoints
 {
+    // Ollama's /api/tags returns {"models":[{"name":"..."}]}
+    private record OllamaTags(List<OllamaModel> Models);
+    private record OllamaModel(string Name);
+
     public static void MapHealthEndpoints(this WebApplication app)
     {
         app.MapGet("/health", async (
             AppDbContext db,
-            OllamaApiClient ollama,
+            IHttpClientFactory httpFactory,
             IOptions<OllamaOptions> opts) =>
         {
             var dbOk = await db.Database.CanConnectAsync();
 
-            var models = await ollama.ListLocalModelsAsync();
-            var modelNames = models.Select(m => m.Name).ToList();
+            var http = httpFactory.CreateClient();
+            var tags = await http.GetFromJsonAsync<OllamaTags>($"{opts.Value.BaseUrl}/api/tags");
+            var modelNames = tags?.Models.Select(m => m.Name).ToList() ?? [];
             var embeddingOk = modelNames.Any(n => n.Contains(opts.Value.EmbeddingModel));
             var chatOk = modelNames.Any(n => n.Contains(opts.Value.ChatModel));
 
@@ -538,12 +711,13 @@ public static class HealthEndpoints
     }
 }
 ```
+> `GetFromJsonAsync` uses case-insensitive web defaults, so `Models`/`Name` map to Ollama's lowercase `models`/`name`. A failed connection throws — wrap in try/catch if you want `/health` to report Ollama down as `"error"` rather than 500.
 
 ---
 
 ## Sub-phase 1.6 — Containerization & run
 
-> **Delivers:** the API Dockerfile, `docker-compose.yml`, and the full stack running together. · **Depends on:** 1.2–1.5 (code + migrator must exist before they can be built into images). · **Checkpoint:** `docker-compose up` brings up sqlserver → migrator → api in order, and `GET /health` is green.
+> **Delivers:** the API Dockerfile, `docker-compose.yml`, and the full stack running together. · **Depends on:** 1.2–1.5 (code + migrator must exist before they can be built into images). · **Checkpoint:** `docker-compose up` brings up postgres → migrator → api in order, and `GET /health` is green.
 
 ### 1.6.1 — Dockerfile for the API
 
@@ -574,31 +748,32 @@ Create `docker-compose.yml` at the repo root:
 
 ```yaml
 services:
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2025-latest
+  postgres:
+    image: pgvector/pgvector:pg16
     environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: "Document-Rag_Str0ng!"
+      POSTGRES_DB: document_rag
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
     ports:
-      - "1433:1433"
+      - "5432:5432"
     volumes:
-      - sqlserver_data:/var/opt/mssql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P Document-Rag_Str0ng! -Q 'SELECT 1' || exit 1"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
       retries: 10
-      start_period: 30s
+      start_period: 10s
 
   migrator:
     build:
       context: ./src/Backend
       dockerfile: Document-Rag.Migrator/Dockerfile
     depends_on:
-      sqlserver:
+      postgres:
         condition: service_healthy
     restart: on-failure
     environment:
-      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Document-Rag;User Id=sa;Password=Document-Rag_Str0ng!;TrustServerCertificate=True"
+      ConnectionStrings__DefaultConnection: "Host=postgres;Database=document_rag;Username=postgres;Password=postgres"
 
   api:
     build:
@@ -607,41 +782,24 @@ services:
     ports:
       - "5000:8080"
     depends_on:
-      sqlserver:
+      postgres:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=Document-Rag;User Id=sa;Password=Document-Rag_Str0ng!;TrustServerCertificate=True"
+      ConnectionStrings__DefaultConnection: "Host=postgres;Database=document_rag;Username=postgres;Password=postgres"
       Ollama__BaseUrl: "http://host.docker.internal:11434"
       Ollama__EmbeddingModel: "nomic-embed-text"
       Ollama__ChatModel: "phi4-mini"
       FileStorage__UploadPath: "/app/uploads"
 
 volumes:
-  sqlserver_data:
+  postgres_data:
 ```
+
+> Grafana Alloy / Loki / Grafana services are added in Phase 6 alongside the logging work — kept out of Phase 1 so the core stack stays minimal until there's something worth dashboarding.
 
 ### 1.6.3 — Bring the stack up
 
-`docker-compose up` starts the containers in dependency order: `sqlserver` (waits until healthy) → `migrator` (applies schema, exits 0) → `api` (waits for migrator to complete successfully). Ollama runs on the host; the API container reaches it via `host.docker.internal:11434`.
-
----
-
-## Verify Phase 1 Complete
-
-- [ ] **(1.1)** Three projects created: `Document-Rag.Services`, `Document-Rag.Api`, `Document-Rag.Migrator`
-- [ ] **(1.1)** `Document-Rag.Api` has project reference to `Document-Rag.Services`
-- [ ] **(1.1)** Migrator has no reference to Services or Api — standalone console app
-- [ ] **(1.2)** SQL scripts are `EmbeddedResource` in Migrator csproj
-- [ ] **(1.2)** Migrator (run locally or in container) creates all 4 tables: Documents, DocumentChunks, Sessions, Messages
-- [ ] **(1.2)** `DocumentChunks.Embedding` column is `vector(768)` type
-- [ ] **(1.2)** `Documents.ContentHash` column has a unique index (`UX_Documents_ContentHash`)
-- [ ] **(1.2)** Both FK relationships have `ON DELETE CASCADE`
-- [ ] **(1.2)** `SchemaVersions` table exists with 2 entries; re-running is idempotent (exits 0, no re-apply)
-- [ ] **(1.3)** `AppDbContext` lives in `Services` project, not API
-- [ ] **(1.5)** API `Program.cs` has no migration logic — schema is the Migrator's responsibility
-- [ ] **(1.5)** `GET /health` returns 200 with `database: "ok"`, both models showing `"ok"`
-- [ ] **(1.6)** `docker-compose up` starts all three containers in order: sqlserver → migrator → api
-- [ ] **(1.6)** Projects are under `src/Backend/`, docker-compose.yml is at repo root
+`docker-compose up` starts the containers in dependency order: `postgres` (waits until healthy) → `migrator` (applies schema, exits 0) → `api` (waits for migrator to complete successfully). Ollama runs on the host; the API container reaches it via `host.docker.internal:11434`.

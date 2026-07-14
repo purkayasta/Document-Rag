@@ -1,0 +1,7 @@
+@Document_Rag.Api_HostAddress = http://localhost:5240
+
+### Health — DB + Ollama connectivity check
+GET {{Document_Rag.Api_HostAddress}}/health
+Accept: application/json
+
+###
