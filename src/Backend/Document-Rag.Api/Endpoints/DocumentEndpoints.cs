@@ -11,6 +11,8 @@ public static class DocumentEndpoints
 
     public static void MapDocumentEndpoints(this WebApplication app)
     {
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Document_Rag.Api.Documents");
+
         app.MapPost("/documents", async (
             IFormFile file,
             DocumentIngestionService ingestion) =>
@@ -77,6 +79,7 @@ public static class DocumentEndpoints
             db.Documents.Remove(doc);           // cascade deletes all DocumentChunks via FK
             await db.SaveChangesAsync();
 
+            logger.LogInformation("Deleted document {DocumentId} ({FileName})", id, doc.FileName);
             return Results.NoContent();
         });
     }

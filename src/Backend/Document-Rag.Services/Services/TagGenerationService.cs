@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Pgvector;
 
 namespace Document_Rag.Services.Services;
@@ -8,7 +9,8 @@ namespace Document_Rag.Services.Services;
 // Uses the raw IChatClient directly — no multi-turn state, so MAF's agent/thread adds nothing here.
 public class TagGenerationService(
     IChatClient chatClient,
-    IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator)
+    IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
+    ILogger<TagGenerationService> logger)
 {
     public async Task<(List<string> Tags, Vector? Centroid)> GenerateAsync(string markdown)
     {
@@ -33,7 +35,11 @@ public class TagGenerationService(
 
         List<string> tags;
         try { tags = JsonSerializer.Deserialize<List<string>>(raw) ?? []; }
-        catch { tags = []; }
+        catch (JsonException ex)
+        {
+            logger.LogWarning(ex, "Tag JSON parse failed; continuing without tags. Raw: {Raw}", raw);
+            tags = [];
+        }
 
         if (tags.Count == 0) return ([], null);
 
@@ -49,6 +55,7 @@ public class TagGenerationService(
         var embeddings = await embeddingGenerator.GenerateAsync(tags);
         var centroid = ComputeCentroid(embeddings);
 
+        logger.LogInformation("Generated {TagCount} tags", tags.Count);
         return (tags, centroid);
     }
 

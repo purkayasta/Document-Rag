@@ -28,6 +28,8 @@ public class DocumentIngestionService(
         await fileStream.CopyToAsync(buffer);
         var bytes = buffer.ToArray();
 
+        logger.LogInformation("Ingesting {FileName} ({Bytes} bytes)", fileName, bytes.Length);
+
         // 1. Compute hash
         var hash = FileHasher.ComputeSha256(new MemoryStream(bytes));
 
@@ -84,6 +86,8 @@ public class DocumentIngestionService(
         // 9. Bulk insert chunks
         db.DocumentChunks.AddRange(allChunks);
         await db.SaveChangesAsync();
+
+        logger.LogInformation("Indexed {FileName}: {ChunkCount} chunks", fileName, allChunks.Count);
 
         // 10. Generate tags + centroid embedding, write back to Document row (non-critical)
         try

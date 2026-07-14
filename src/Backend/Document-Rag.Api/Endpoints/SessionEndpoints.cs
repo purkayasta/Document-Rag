@@ -18,6 +18,8 @@ public static class SessionEndpoints
 {
     public static void MapSessionEndpoints(this WebApplication app)
     {
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Document_Rag.Api.Sessions");
+
         // POST /sessions — start a new conversation
         app.MapPost("/sessions", async (AppDbContext db) =>
         {
@@ -25,6 +27,7 @@ public static class SessionEndpoints
             db.Sessions.Add(session);
             await db.SaveChangesAsync();
 
+            logger.LogInformation("Created session {SessionId}", session.Id);
             return Results.Created($"/sessions/{session.Id}", new CreateSessionResponse(session.Id, session.Title, session.CreatedAt));
         });
 
@@ -78,6 +81,7 @@ public static class SessionEndpoints
             session.Title = request.Title.Trim();
             await db.SaveChangesAsync();   // AppDbContext stamps UpdatedAt (session is now Modified)
 
+            logger.LogInformation("Renamed session {SessionId}", session.Id);
             return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
         });
 
@@ -90,6 +94,7 @@ public static class SessionEndpoints
             db.Sessions.Remove(session);
             await db.SaveChangesAsync();
 
+            logger.LogInformation("Deleted session {SessionId}", sessionId);
             return Results.NoContent();
         });
 
@@ -123,6 +128,8 @@ public static class SessionEndpoints
         {
             var session = await db.Sessions.FindAsync(sessionId);
             if (session is null) return Results.NotFound();
+
+            logger.LogInformation("Message received in session {SessionId}", sessionId);
 
             // Prior turns (before this one) — the source of truth for conversation history.
             var priorMessages = await db.Messages
@@ -211,12 +218,14 @@ public static class SessionEndpoints
             db.Messages.Add(assistantMessage);
             await db.SaveChangesAsync();
 
+            logger.LogInformation("Streamed answer for session {SessionId} ({Length} chars)", sessionId, fullResponse.Length);
+
             // 8. Done event.
             await WriteEvent(response, new { type = "done", messageId = assistantMessage.Id });
 
             // 9. Auto-title the conversation on the first exchange (fire and forget).
             if (session.Title == "New Conversation")
-                _ = GenerateSessionTitleAsync(session, request.Content, agent, db);
+                _ = GenerateSessionTitleAsync(session, request.Content, agent, db, logger);
 
             return Results.Empty;
         });
@@ -228,7 +237,7 @@ public static class SessionEndpoints
         await response.Body.FlushAsync();
     }
 
-    private static async Task GenerateSessionTitleAsync(Session session, string firstQuestion, AIAgent agent, AppDbContext db)
+    private static async Task GenerateSessionTitleAsync(Session session, string firstQuestion, AIAgent agent, AppDbContext db, ILogger logger)
     {
         try
         {
@@ -243,11 +252,12 @@ public static class SessionEndpoints
             {
                 session.Title = title[..Math.Min(title.Length, 100)];
                 await db.SaveChangesAsync();
+                logger.LogInformation("Generated title for session {SessionId}", session.Id);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Non-critical — title stays "New Conversation" if this fails.
+            logger.LogWarning(ex, "Title generation failed for session {SessionId} — staying as \"New Conversation\".", session.Id);
         }
     }
 }

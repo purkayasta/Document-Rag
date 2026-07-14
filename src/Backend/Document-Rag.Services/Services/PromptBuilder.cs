@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Document_Rag.Services.Options;
 
@@ -7,7 +8,7 @@ namespace Document_Rag.Services.Services;
 // Static instructions are baked into the agent once at DI time (StaticInstructions, const).
 // Everything that varies per turn — which chunks were retrieved, how confident, how many sources —
 // is built fresh each request by BuildTurnContext and travels with that one RunStreamingAsync call.
-public class PromptBuilder(IOptions<RagOptions> ragOptions)
+public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilder> logger)
 {
     public const string StaticInstructions =
         """
@@ -26,7 +27,11 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions)
     {
         // Filter by relevance; ordering (ASC by distance) is preserved from the search.
         var chunks = rawChunks.Where(c => c.Distance <= RelevanceThreshold).ToList();
-        if (chunks.Count == 0) return null;
+        if (chunks.Count == 0)
+        {
+            logger.LogInformation("No chunks passed the relevance threshold — short-circuiting the agent call");
+            return null;
+        }
 
         var sourceNames = chunks.Select(c => c.FileName).Distinct().ToList();
         var avgDistance = chunks.Average(c => c.Distance);

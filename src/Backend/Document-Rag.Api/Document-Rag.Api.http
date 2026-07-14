@@ -58,4 +58,12 @@ Content-Type: application/json
 ### Delete a session (cascades messages)
 DELETE {{Document_Rag.Api_HostAddress}}/sessions/1
 
+### Live log stream (SSE) — backfills the recent buffer, then streams new entries
+GET {{Document_Rag.Api_HostAddress}}/logs/stream
+Accept: text/event-stream
+
+### Poll logs since a cursor — returns { cursor, entries }
+GET {{Document_Rag.Api_HostAddress}}/logs?since=0
+Accept: application/json
+
 ###

@@ -1,9 +1,10 @@
+using Microsoft.Extensions.Logging;
 using Document_Rag.Services.Services.Converters;
 using Document_Rag.Services.Services.Exceptions;
 
 namespace Document_Rag.Services.Services;
 
-public class DocumentConverterService(IEnumerable<IDocumentConverter> converters)
+public class DocumentConverterService(IEnumerable<IDocumentConverter> converters, ILogger<DocumentConverterService> logger)
 {
     public async Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName)
     {
@@ -17,6 +18,7 @@ public class DocumentConverterService(IEnumerable<IDocumentConverter> converters
         }
         catch (Exception ex) when (ex is not NotSupportedException)
         {
+            logger.LogError(ex, "Failed to parse {FileName}", fileName);
             throw new DocumentConversionException($"Failed to parse '{fileName}'.", ex);
         }
     }

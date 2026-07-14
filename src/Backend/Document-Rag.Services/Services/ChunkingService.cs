@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Document_Rag.Services.Options;
 
@@ -15,7 +16,8 @@ public interface IChunkingService
 // See Plan/phase-2 §2.2 and the overview's "Chunking Strategy".
 public partial class ChunkingService(
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
-    IOptions<RagOptions> ragOptions) : IChunkingService
+    IOptions<RagOptions> ragOptions,
+    ILogger<ChunkingService> logger) : IChunkingService
 {
     private const int EmbeddingBatchSize = 5;
     private readonly RagOptions options = ragOptions.Value;
@@ -46,6 +48,7 @@ public partial class ChunkingService(
             chunks.AddRange(ApplyOverlap(sized));
         }
 
+        logger.LogDebug("Chunked into {ChunkCount} chunks", chunks.Count);
         return chunks;
     }
 

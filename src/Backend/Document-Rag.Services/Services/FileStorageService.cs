@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Document_Rag.Services.Options;
 
@@ -9,7 +10,7 @@ public interface IFileStorageService
     void Delete(string storedPath);
 }
 
-public class FileStorageService(IOptions<FileStorageOptions> options) : IFileStorageService
+public class FileStorageService(IOptions<FileStorageOptions> options, ILogger<FileStorageService> logger) : IFileStorageService
 {
     private readonly string uploadPath = options.Value.UploadPath;
 
@@ -20,6 +21,7 @@ public class FileStorageService(IOptions<FileStorageOptions> options) : IFileSto
         var storedPath = Path.Combine(uploadPath, $"{hash}_{safeName}");
 
         await File.WriteAllBytesAsync(storedPath, content);
+        logger.LogInformation("Saved file {StoredPath}", storedPath);
         return storedPath;
     }
 
@@ -28,6 +30,7 @@ public class FileStorageService(IOptions<FileStorageOptions> options) : IFileSto
         try { File.Delete(storedPath); }
         catch (FileNotFoundException) { }       // already gone is not an error
         catch (DirectoryNotFoundException) { }
+        logger.LogInformation("Deleted file {StoredPath}", storedPath);
     }
 
     private static string Sanitize(string fileName)

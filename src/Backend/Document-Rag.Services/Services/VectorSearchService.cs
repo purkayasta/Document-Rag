@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Pgvector;
 using Pgvector.EntityFrameworkCore;
@@ -11,7 +12,7 @@ namespace Document_Rag.Services.Services;
 //   1. Semantic tag expansion — documents whose tag centroid is close to the query become a pre-filter set.
 //   2. Chunk search — scoped to that set if any matched, otherwise global across all documents.
 // Both steps use .CosineDistance() (pgvector's <=> operator), fully parameterized, HNSW-index friendly.
-public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions)
+public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions, ILogger<VectorSearchService> logger)
 {
     public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
     {
@@ -30,7 +31,7 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
         if (matchedDocIds.Count > 0)
             query = query.Where(c => matchedDocIds.Contains(c.DocumentId));
 
-        return await query
+        var results = await query
             .Select(c => new ChunkSearchResult(
                 c.Content,
                 c.Document.FileName,
@@ -39,6 +40,9 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
             .OrderBy(r => r.Distance)
             .Take(opts.TopK)
             .ToListAsync();
+
+        logger.LogInformation("Tag-matched {DocCount} docs; returning {ChunkCount} chunks", matchedDocIds.Count, results.Count);
+        return results;
     }
 }
 
