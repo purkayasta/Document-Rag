@@ -10,6 +10,7 @@ using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Models;
 using Document_Rag.Services.Options;
 using Document_Rag.Services.Services;
+using Document_Rag.Services.Services.Converters;
 
 public static class ServiceCollectionExtensions
 {
@@ -58,6 +59,20 @@ public static class ServiceCollectionExtensions
 
         // Distributed cache — in-memory for now, swap to Redis by one line change
         services.AddDistributedMemoryCache();
+
+        // Services — Phase 2
+        services.AddScoped<IChunkingService, ChunkingService>();
+        services.AddScoped<DocumentConverterService>();
+        services.AddScoped<IFileStorageService, FileStorageService>();
+        services.AddScoped<DocumentIngestionService>();
+        services.AddScoped<TagGenerationService>();
+        services.AddScoped<IEnumerable<IDocumentConverter>>(_ => new IDocumentConverter[]
+        {
+            new PdfConverter(),
+            new DocxConverter(),
+            new PlainTextConverter(),
+            new MarkdownConverter()
+        });
 
         return services;
     }

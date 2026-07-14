@@ -14,5 +14,6 @@ var app = builder.Build();
 app.UseCors();
 
 app.MapHealthEndpoints();
+app.MapDocumentEndpoints();
 
 await app.RunAsync();

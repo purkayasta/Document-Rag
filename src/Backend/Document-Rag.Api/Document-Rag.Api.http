@@ -4,4 +4,23 @@
 GET {{Document_Rag.Api_HostAddress}}/health
 Accept: application/json
 
+### Upload & index a document (multipart) — 201 Created, 409 on duplicate content
+POST {{Document_Rag.Api_HostAddress}}/documents
+Content-Type: multipart/form-data; boundary=----DocBoundary
+
+------DocBoundary
+Content-Disposition: form-data; name="file"; filename="sample.md"
+Content-Type: text/markdown
+
+# Sample
+This is a sample document.
+------DocBoundary--
+
+### List all documents with tags + chunk counts
+GET {{Document_Rag.Api_HostAddress}}/documents
+Accept: application/json
+
+### Delete a document (cascades chunks + removes file)
+DELETE {{Document_Rag.Api_HostAddress}}/documents/1
+
 ###
