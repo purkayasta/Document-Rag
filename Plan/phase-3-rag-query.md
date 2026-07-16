@@ -57,7 +57,7 @@ The query pipeline, gated by smoke tests before any real code depends on the two
 
 ### 3.1.1 — Note on caching
 
-Caching (embedding cache + vector search result cache via `IDistributedCache`) is planned but implemented in **Phase 7**. In this phase the RAG pipeline calls Ollama and Postgres directly on every request. This keeps Phase 3 focused and testable; caching is layered on top once the full pipeline is working end-to-end.
+Message caching (in-memory, via `IMessageCache`) is implemented in **Phase 7**. In this phase the RAG pipeline calls Ollama and Postgres directly on every request. This keeps Phase 3 focused and testable; caching is layered on top once the full pipeline is working end-to-end.
 
 ### 3.1.2 — Confirm the vector query SQL first
 

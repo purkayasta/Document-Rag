@@ -40,7 +40,7 @@ Acceptance checklists for every phase, consolidated. Work through a phase's list
 - [ ] **(2.5)** `DELETE /documents/{id}` removes Document row, all its chunks (verify 0 orphan chunks in DB), and the file from disk
 - [ ] **(2.5)** After delete, old conversation messages that referenced that document's content are still readable
 - [ ] **(2.4)** Query via `psql`: `SELECT * FROM rag.DocumentChunk LIMIT 1;` — `Embedding` column contains vector data
-- [ ] **(2.2)** Chunk boundaries land on topic shifts, not fixed character counts — a document with 2+ distinct sections produces chunks that don't straddle a header
+- [ ] **(2.2)** Chunks respect header boundaries — a document with 2+ distinct sections produces chunks that don't straddle a header, and chunk size stays within `MinChunkChars`/`MaxChunkChars`
 
 ---
 
@@ -110,8 +110,7 @@ Acceptance checklists for every phase, consolidated. Work through a phase's list
 
 ## Verify Phase 7 Complete
 
-- [ ] **(7.1)** `IDistributedCache` resolves from DI (`AddDistributedMemoryCache()` registered in Phase 1)
-- [ ] **(7.2/7.3)** Ask the same question twice — second response is noticeably faster (embedding + search served from cache)
-- [ ] **(7.3)** Upload a new document, then ask the same question — answer reflects the new document (cache was invalidated)
-- [ ] **(7.3)** Delete a document, then ask a question about it — answer is "I don't have enough information..." (cache was invalidated)
-- [ ] **(7.1)** Swapping `AddDistributedMemoryCache()` for `AddStackExchangeRedisCache(...)` requires no other code changes
+- [ ] **(7.1)** `IMessageCache` resolves from DI (`AddMemoryCache()` + `MessageCache` registered in Phase 1)
+- [ ] **(7.1)** `GET /sessions/{id}/messages` called twice — second call returns the same messages without a Postgres query (cache hit)
+- [ ] **(7.1)** Sending a chat message persists both the user message and the streamed assistant reply to the DB and reflects immediately in the next `GET /sessions/{id}/messages` (no stale cache)
+- [ ] **(7.1)** Deleting a session, then creating a new session with the same messages endpoint, shows no leftover messages from the deleted session (cache invalidated on delete)

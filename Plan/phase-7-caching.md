@@ -1,220 +1,101 @@
 # Phase 7 — Caching
 
 ## Goal
-Layer `IDistributedCache` over the RAG pipeline to reduce GPU pressure and response latency. Two cache targets: embedding generation and vector search results. Implemented after the full pipeline is working end-to-end.
+Cache chat messages in memory so repeated reads of a session's conversation (message list, session
+detail, and the history read on every chat turn) don't all hit Postgres. In-memory only — no Redis,
+no distributed cache, no `IDistributedCache`. This is a single-process app; a process-local cache is
+the simplest thing that works.
 
 ## Why last?
-Caching is a correctness-neutral optimisation — the system produces the same answers with or without it. Implementing it last means it can be tested against a known-good baseline, and bugs in the pipeline are not masked by stale cached data during development. With Phase 6 (LogStreaming) already in place, cache hits and invalidations are observable live.
+Caching is a correctness-neutral optimisation — the system produces the same answers with or without
+it. Implementing it last means it can be tested against a known-good baseline, and bugs in the
+pipeline are not masked by stale cached data during development.
+
+## Scope
+
+Only **messages** are cached. Not embeddings, not vector search results, not LLM responses as a
+distinct cache target — LLM responses are cached simply by virtue of being persisted as assistant
+`Message` rows through the same write path as any other message.
 
 ## Architecture
 
-Cache helpers and implementation updates live in **Services project**. All caching is transparent to the API project — it just calls services as before.
+`IMemoryCache` (`Microsoft.Extensions.Caching.Memory`, part of the shared framework — no new package)
+registered once via `services.AddMemoryCache()` in `ServiceCollectionExtensions.AddApplicationServices()`.
 
-`IDistributedCache` is already registered in `ServiceCollectionExtensions.AddApplicationServices()` (Phase 1) — in-memory implementation for now:
-```csharp
-services.AddDistributedMemoryCache();
-```
-
-To swap to Redis later in `ServiceCollectionExtensions`, replace that single line:
-```csharp
-services.AddStackExchangeRedisCache(opt =>
-    opt.Configuration = configuration.GetConnectionString("Redis"));
-```
-Nothing else in the codebase changes — all code depends on `IDistributedCache`, not the concrete implementation.
-
----
-
-## Sub-phases
-
-Build the shared serialization helper first, then the two cache layers on top of it.
-
-| Sub-phase | Delivers | Depends on |
-|---|---|---|
-| **7.1 Shared cache helper** | typed `GetAsync<T>` / `SetAsync<T>` over `IDistributedCache` | Phase 1 (cache registered) |
-| **7.2 Embedding cache** | `EmbeddingCacheHelper` + chat-endpoint wire-up | 7.1, Phase 3 |
-| **7.3 Search cache & invalidation** | `SearchCacheHelper`, `VectorSearchService` update, invalidation call sites | 7.1, Phase 3, Phase 2 |
-
----
-
-## Sub-phase 7.1 — Shared cache helper
-
-> **Delivers:** clean typed access over the byte-oriented `IDistributedCache`. · **Depends on:** Phase 1. · **Checkpoint:** round-tripping an object through `SetAsync`/`GetAsync` works.
-
-### 7.1.1 — DistributedCacheExtensions (in Services project)
-
-Create `src/Backend/Document-Rag.Services/Infrastructure/DistributedCacheExtensions.cs`. `IDistributedCache` works with raw `byte[]`. This extension keeps callers clean:
+A single small abstraction wraps it — `Document-Rag.Services/Infrastructure/MessageCache.cs`:
 
 ```csharp
-namespace Document_Rag.Services.Infrastructure;
-
-using Microsoft.Extensions.Caching.Distributed;
-using System.Text.Json;
-
-public static class DistributedCacheExtensions
+public interface IMessageCache
 {
-    public static async Task<T?> GetAsync<T>(this IDistributedCache cache, string key)
-    {
-        var bytes = await cache.GetAsync(key);
-        return bytes is null ? default : JsonSerializer.Deserialize<T>(bytes);
-    }
+    Task<List<Message>> GetOrLoadAsync(long sessionId, Func<Task<List<Message>>> loadFromDb);
+    void Invalidate(long sessionId);
+}
 
-    public static async Task SetAsync<T>(
-        this IDistributedCache cache,
-        string key,
-        T value,
-        DistributedCacheEntryOptions options)
-    {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
-        await cache.SetAsync(key, bytes, options);
-    }
+public class MessageCache(IMemoryCache cache) : IMessageCache
+{
+    private static string Key(long sessionId) => $"messages:{sessionId}";
+
+    public Task<List<Message>> GetOrLoadAsync(long sessionId, Func<Task<List<Message>>> loadFromDb) =>
+        cache.GetOrCreateAsync(Key(sessionId), _ => loadFromDb())!;
+
+    public void Invalidate(long sessionId) => cache.Remove(Key(sessionId));
 }
 ```
 
----
-
-## Sub-phase 7.2 — Embedding cache
-
-> **Delivers:** deterministic embedding reuse for repeated text. · **Depends on:** 7.1, Phase 3. · **Checkpoint:** asking the same question twice skips the Ollama embedding call on the second.
-
-### 7.2.1 — EmbeddingCacheHelper (in Services project)
-
-Create `src/Backend/Document-Rag.Services/Infrastructure/EmbeddingCacheHelper.cs`.
-
-**What:** The `float[]` embedding for a given piece of text.
-**Why it's safe:** Embeddings are deterministic — the same text always produces the same vector from the same model.
-**Expiry:** 1-hour absolute. Conservative; could be indefinite in practice.
-**Key:** SHA-256 of the UTF-8 text bytes, prefixed with `emb:`.
-
-This cache only applies to **query-time** embeddings (the user's question, embedded on every chat request). The sentence-level embeddings computed during semantic chunking (Phase 2) are an ingestion-time cost, run once per document — there's no repeated-call pattern there worth caching.
-
+Registered as a singleton (it wraps a singleton `IMemoryCache`):
 ```csharp
-namespace Document_Rag.Services.Infrastructure;
-
-using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.Extensions.AI;
-using System.Security.Cryptography;
-using System.Text;
-
-public static class EmbeddingCacheHelper
-{
-    private static readonly DistributedCacheEntryOptions Expiry = new()
-    {
-        AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1)
-    };
-
-    // Returns the raw float[] — cached as a plain array (not Pgvector.Vector, which doesn't
-    // round-trip cleanly through JSON). The caller wraps it: new Vector(result).
-    public static async Task<float[]> GetOrGenerateAsync(
-        IDistributedCache cache,
-        IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
-        string text)
-    {
-        var key = $"emb:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))}";
-
-        var cached = await cache.GetAsync<float[]>(key);
-        if (cached is not null) return cached;
-
-        var embedding = (await embeddingGenerator.GenerateEmbeddingVectorAsync(text)).ToArray();
-        await cache.SetAsync(key, embedding, Expiry);
-        return embedding;
-    }
-}
+services.AddMemoryCache();
+services.AddSingleton<IMessageCache, MessageCache>();
 ```
 
-### 7.2.2 — Wire into the chat endpoint
+All caching logic lives in `SessionService` — the one place that reads/writes messages. Callers
+(`ChatService`, `SessionEndpoints`) never touch `IMessageCache` directly; they only call
+`ISessionService`. This is the decoupling: swapping or removing the cache later means touching one
+class.
 
-Replace the direct embedding call in the Phase 3 chat endpoint with:
-```csharp
-var embedding = await EmbeddingCacheHelper.GetOrGenerateAsync(cache, embeddingGenerator, request.Content);
-var queryVector = new Vector(embedding);
-```
+## Read path
 
----
+`SessionService.GetMessagesAsync(sessionId)` (used by `GET /sessions/{id}/messages`,
+`GetSessionWithMessagesAsync`, and `ChatService`'s conversation-history read) asks
+`IMessageCache.GetOrLoadAsync` for the session's message list. Cache hit → returned directly, no DB
+call. Cache miss → the provided delegate queries Postgres (`db.Messages.Where(...).OrderBy(...)`),
+the result is cached, and returned.
 
-## Sub-phase 7.3 — Search cache & invalidation
+## Write path
 
-> **Delivers:** cached top-K results keyed by embedding + a version token that invalidates everything on any document change. · **Depends on:** 7.1, Phase 3 (search), Phase 2 (ingestion/delete). · **Checkpoint:** repeated question hits cache; uploading/deleting a document forces a fresh search.
+`SessionService.AddMessageAsync(sessionId, role, content)` is the single write path for every message
+— user questions, canned no-context replies, and streamed LLM answers all go through it (`ChatService`
+no longer touches `db.Messages` directly, removing the duplicate query/write logic it used to have).
 
-**What:** The top-K chunk results for a given query embedding.
-**Why it's safe:** Same embedding + same document set = same results.
-**Expiry:** 5-minute sliding. Short enough to stay fresh; long enough to help with repeated questions.
-**Invalidation:** When any document is uploaded or deleted the document set changes, so all search cache entries become stale. Use a version token to invalidate them all atomically without enumeration.
+1. Load (or load-and-cache) the session's cached message list.
+2. Construct the new `Message` and append it to the cached list — **cache updated first**.
+3. `db.Messages.Add(message)`, then `SaveChangesAsync()`.
 
-### 7.3.1 — Version token pattern (SearchCacheHelper)
+Because the same `Message` object instance is both appended to the cache and passed to EF, the
+DB-assigned `Id` and `CreatedAt`/`UpdatedAt` (stamped by `AppDbContext.SaveChanges`) land on the exact
+object already sitting in the cache — no re-fetch, no second cache write, no risk of the two drifting
+apart.
 
-A single key `search_version` stores a monotonically increasing counter. Every search cache key includes the current version. When the document set changes, increment the version — all old search keys are now orphaned and expire naturally via their sliding window.
+## Invalidation
 
-```csharp
-namespace Document_Rag.Services.Infrastructure;
-
-using Microsoft.Extensions.Caching.Distributed;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-
-public static class SearchCacheHelper
-{
-    private static readonly DistributedCacheEntryOptions SearchExpiry = new()
-    {
-        SlidingExpiration = TimeSpan.FromMinutes(5)
-    };
-
-    public static async Task<string> GetVersionAsync(IDistributedCache cache)
-    {
-        var bytes = await cache.GetAsync("search_version");
-        return bytes is null ? "0" : Encoding.UTF8.GetString(bytes);
-    }
-
-    public static async Task InvalidateAsync(IDistributedCache cache)
-    {
-        var next = (long.Parse(await GetVersionAsync(cache)) + 1).ToString();
-        await cache.SetAsync(
-            "search_version",
-            Encoding.UTF8.GetBytes(next),
-            new DistributedCacheEntryOptions());   // no expiry — version key lives forever
-    }
-
-    public static string BuildKey(Vector embedding, string version)
-    {
-        // Pgvector.Vector exposes its values via .ToArray() (float[]) —
-        // confirm the accessor against the installed Pgvector version.
-        var embBytes = MemoryMarshal.Cast<float, byte>(embedding.ToArray()).ToArray();
-        return $"search:{version}:{Convert.ToHexString(SHA256.HashData(embBytes))}";
-    }
-}
-```
-
-### 7.3.2 — Updated VectorSearchService (in Services project)
-
-Update `src/Backend/Document-Rag.Services/Services/VectorSearchService.cs` to accept `IDistributedCache`:
-
-```csharp
-public class VectorSearchService(AppDbContext db, IDistributedCache cache, IOptions<RagOptions> ragOptions)
-{
-    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
-    {
-        var version = await SearchCacheHelper.GetVersionAsync(cache);
-        var key = SearchCacheHelper.BuildKey(queryVector, version);
-
-        var cached = await cache.GetAsync<IReadOnlyList<ChunkSearchResult>>(key);
-        if (cached is not null) return cached;
-
-        var results = /* existing pgvector CosineDistance query from Phase 3 */;
-
-        await cache.SetAsync(key, results, SearchExpiry);
-        return results;
-    }
-}
-```
-
-### 7.3.3 — Invalidation call sites
-
-Add `await SearchCacheHelper.InvalidateAsync(cache)` in two places:
-
-1. **In Services project**: `DocumentIngestionService.IngestAsync()` — after the final `SaveChangesAsync()` (new document added)
-2. **In API project**: Delete document endpoint — after `SaveChangesAsync()` (document removed)
-
----
+Only one case invalidates: `DeleteSessionAsync` calls `messageCache.Invalidate(sessionId)` after the
+session (and its cascade-deleted messages) are removed from Postgres. Renaming a session doesn't touch
+the message cache. There is no version-token or cross-session invalidation — each session's cache
+entry is independent.
 
 ## What is NOT cached
 
-LLM responses are not cached. Each request includes the current conversation history, so even the same question asked twice has a different prompt on the second turn. Caching the answer would return responses that ignore the conversation context.
+- **Embeddings** — every chat turn still calls Ollama directly to embed the question; not a
+  repeated-call pattern worth caching here.
+- **Vector search results** — same reasoning; results depend on the full document set, and this app's
+  document set changes often enough that caching them isn't worth the invalidation complexity.
+- **LLM responses as a distinct cache** — there's no "answer cache" keyed by question. Each response is
+  simply the assistant `Message` produced by a turn, persisted (and thus cached) through the same
+  `AddMessageAsync` path as everything else. Re-asking the same question re-runs the full RAG pipeline,
+  because conversation history differs turn to turn anyway.
+
+## Known simplification
+
+`List<Message>` mutation in `AddMessageAsync` is not thread-safe under concurrent writes to the *same*
+session (e.g. two requests racing on one conversation). Not addressed here — add a per-session lock in
+`SessionService` if that becomes a real scenario.

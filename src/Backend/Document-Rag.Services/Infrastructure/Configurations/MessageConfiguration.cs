@@ -9,5 +9,5 @@ public sealed class MessageConfiguration(string schema) : BaseEntityConfiguratio
     protected override string TableName => "Message";
 
     protected override void ConfigureEntity(EntityTypeBuilder<Message> builder) =>
-        builder.Property(m => m.Role).HasColumnType("rag.message_role");  // maps to the Postgres enum type
+        builder.Property(m => m.Role).HasColumnType("rag.message_role");
 }

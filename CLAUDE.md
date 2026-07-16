@@ -20,6 +20,12 @@ of work.
 The design lives in `Plan/` (`overview.md` + `phase-*.md`). Build strictly phase by phase,
 sub-phase by sub-phase, only on explicit approval of each.
 
+## Reference docs
+
+- `RAG-PIPELINE-MINDMAP.md` — deep dive on the AI/RAG pipeline (chunking, embedding,
+  pgvector storage, retrieval, LLM pass-down), with Mermaid system-flow diagrams. Browsable
+  HTML version at `KT/rag-pipeline-deepdive.html`.
+
 ## Pattern
 
 Use S.O.L.I.D patterns always here, so that this project became testable out of the box.

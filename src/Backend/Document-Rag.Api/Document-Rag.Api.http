@@ -4,7 +4,8 @@
 GET {{Document_Rag.Api_HostAddress}}/health
 Accept: application/json
 
-### Upload & index a document (multipart) — 201 Created, 409 on duplicate content
+### Upload a document (multipart) — 201 { id, fileName, status: "Processing" }; 409 on duplicate content.
+### Indexing (convert/chunk/embed/tag) runs in the background — poll GET /documents/{id} for the status flip.
 POST {{Document_Rag.Api_HostAddress}}/documents
 Content-Type: multipart/form-data; boundary=----DocBoundary
 
@@ -16,8 +17,16 @@ Content-Type: text/markdown
 This is a sample document.
 ------DocBoundary--
 
-### List all documents with tags + chunk counts
+### List all documents with tags, chunk counts + processing status
 GET {{Document_Rag.Api_HostAddress}}/documents
+Accept: application/json
+
+### Get a single document (poll its processing status / error)
+GET {{Document_Rag.Api_HostAddress}}/documents/1
+Accept: application/json
+
+### Ingestion stats — { total, succeeded, failed, recentFailureRatio }
+GET {{Document_Rag.Api_HostAddress}}/documents/stats
 Accept: application/json
 
 ### Delete a document (cascades chunks + removes file)

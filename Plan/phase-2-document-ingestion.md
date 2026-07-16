@@ -97,13 +97,13 @@ Register all four in DI as `IEnumerable<IDocumentConverter>`. Create a `Document
 
 ---
 
-## Sub-phase 2.2 — Semantic chunking & embeddings
+## Sub-phase 2.2 — Fixed-size chunking & embeddings
 
-> **Delivers:** Markdown → semantically-bounded ordered chunks, and the embedding-generation pattern used by ingestion. · **Depends on:** 2.1. · **Checkpoint:** a long Markdown string chunks at topic boundaries within each section, respecting min/max size guardrails; a batch of strings returns embeddings.
+> **Delivers:** Markdown → section-bounded, fixed-size ordered chunks, and the embedding-generation pattern used by ingestion. · **Depends on:** 2.1. · **Checkpoint:** a long Markdown string chunks within each section, respecting min/max size guardrails; a batch of strings returns embeddings.
 
 ### 2.2.1 — Chunking service (in Services project)
 
-Create `src/Backend/Document-Rag.Services/Services/ChunkingService.cs`. Unlike fixed-size chunking, this needs the embedding generator — sentence embeddings are what locate the chunk boundaries — so the interface is async and takes it as a dependency:
+Create `src/Backend/Document-Rag.Services/Services/ChunkingService.cs`. No embeddings are needed to chunk — sentences are packed by size alone:
 
 ```csharp
 public interface IChunkingService
@@ -112,25 +112,21 @@ public interface IChunkingService
 }
 ```
 
-Configuration comes from `RagOptions` (`MinChunkChars` = 300, `MaxChunkChars` = 2500, `BreakpointPercentile` = 0.95). See "Chunking Strategy" in the overview for the full rationale.
+Configuration comes from `RagOptions` (`MinChunkChars` = 300, `MaxChunkChars` = 2500). See "Chunking Strategy" in the overview for the full rationale.
 
 **Algorithm:**
 1. **Structural split** — split the markdown on headers (`^#{1,3} ` lines) into header-bounded sections. A chunk never spans two sections.
 2. **Sentence split** — within each section, split into sentences (a simple regex on `. `, `! `, `? `, `\n` is sufficient; this doesn't need to be perfect, just consistent).
-3. **Embed every sentence** in the section, batched, via `IEmbeddingGenerator<string, Embedding<float>>`.
-4. **Compute breakpoints** — cosine distance between each pair of consecutive sentence embeddings within the section. Take the `BreakpointPercentile` (95th) of that section's own distance distribution as the cutoff; any consecutive pair at or above it is a breakpoint (topic shift).
-5. **Group into candidate chunks** — sentences between breakpoints become one candidate chunk, in order.
-6. **Enforce size guardrails** — merge any candidate chunk below `MinChunkChars` into an adjacent candidate; force-split (at the nearest sentence boundary) any candidate chunk above `MaxChunkChars`.
-7. **Carry a 1-sentence overlap** — append the previous chunk's last sentence to the front of the next chunk, as a lightweight continuity aid (semantic grouping already minimizes boundary context loss, so no larger fixed overlap is used).
-8. Return the ordered list of finished chunk strings (sentence embeddings are discarded — they only existed to find boundaries; see 2.2.2 for the embedding actually stored).
+3. **Greedily pack sentences into chunks** — accumulate sentences into the current chunk until adding the next one would exceed `MaxChunkChars`, then start a new chunk. No embedding calls in this step.
+4. **Enforce min-size guardrail** — merge any candidate chunk below `MinChunkChars` into an adjacent candidate.
+5. **Carry a 1-sentence overlap** — append the previous chunk's last sentence to the front of the next chunk, as a lightweight continuity aid at chunk boundaries.
+6. Return the ordered list of finished chunk strings (embedded once, in the orchestrator — see 2.2.2).
 
-A section with only 1–2 sentences has no meaningful breakpoints — return it as a single chunk without computing distances.
-
-No LLM calls during chunking — only embedding calls (the same `nomic-embed-text` model already used for retrieval).
+No LLM or embedding calls during chunking — it's pure string processing.
 
 ### 2.2.2 — Embedding generation (via Microsoft.Extensions.AI)
 
-Inject `IEmbeddingGenerator<string, Embedding<float>>` (registered in Phase 1) into both `ChunkingService` (for sentence-level breakpoint embeddings, 2.2.1) and the ingestion orchestrator (for the final per-chunk embedding that gets stored).
+Inject `IEmbeddingGenerator<string, Embedding<float>>` (registered in Phase 1) into the ingestion orchestrator for the per-chunk embedding that gets stored.
 
 ```csharp
 using Microsoft.Extensions.AI;
@@ -144,11 +140,9 @@ GeneratedEmbeddings<Embedding<float>> embeddings = await embeddingGenerator.Gene
 // each embeddings[i].Vector is a ReadOnlyMemory<float>; wrap with new Vector(embeddings[i].Vector.ToArray()) for storage
 ```
 
-Two distinct embedding passes happen per document:
-1. **Sentence-level embeddings** (inside `ChunkingService`, 2.2.1) — used only to find topic-shift boundaries, then discarded.
-2. **Chunk-level embeddings** (in the orchestrator, below) — computed once per *finished* chunk, and this is what's stored in `DocumentChunks.Embedding` and actually retrieved at query time. Re-embedding the finished chunk (rather than reusing/averaging sentence embeddings) keeps the stored vector faithful to the exact text the LLM will see.
+One embedding pass happens per document: **chunk-level embeddings**, computed once per finished chunk in the orchestrator, and this is what's stored in `DocumentChunks.Embedding` and actually retrieved at query time.
 
-Process both passes in batches of 5 to avoid overwhelming Ollama during large document ingestion.
+Process in batches of 5 to avoid overwhelming Ollama during large document ingestion.
 
 ---
 
@@ -232,10 +226,10 @@ public class DocumentIngestionService(
         db.Documents.Add(document);
         await db.SaveChangesAsync();
 
-        // 7. Chunk semantically (chunkingService embeds every sentence internally to find topic breakpoints)
+        // 7. Chunk by fixed size within header-bounded sections (no embedding calls)
         var chunks = await chunkingService.ChunkAsync(markdown);
 
-        // 8. Re-embed each finished chunk (not the sentence embeddings used to find boundaries) in batches of 5
+        // 8. Embed each finished chunk in batches of 5
         var allChunks = new List<DocumentChunk>();
         foreach (var batch in chunks.Chunk(5))
         {

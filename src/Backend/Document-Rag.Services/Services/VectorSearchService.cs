@@ -8,10 +8,6 @@ using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
-// Two-step pgvector similarity search:
-//   1. Semantic tag expansion — documents whose tag centroid is close to the query become a pre-filter set.
-//   2. Chunk search — scoped to that set if any matched, otherwise global across all documents.
-// Both steps use .CosineDistance() (pgvector's <=> operator), fully parameterized, HNSW-index friendly.
 public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions, ILogger<VectorSearchService> logger)
 {
     public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
@@ -46,5 +42,4 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
     }
 }
 
-// Distance is the cosine distance from CosineDistance() (double).
 public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, double Distance);

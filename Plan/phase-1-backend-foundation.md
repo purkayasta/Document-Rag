@@ -515,8 +515,7 @@ public class RagOptions
 {
     public int TopK { get; set; } = 5;
     public int MinChunkChars { get; set; } = 300;            // candidate chunks below this are merged into a neighbor
-    public int MaxChunkChars { get; set; } = 2500;           // hard ceiling — force-split at nearest sentence boundary above this
-    public double BreakpointPercentile { get; set; } = 0.95; // sentence-distance percentile that marks a topic-shift breakpoint
+    public int MaxChunkChars { get; set; } = 2500;           // hard ceiling — chunks are packed up to this size
     public float RelevanceThreshold { get; set; } = 0.5f;    // cosine distance cutoff; chunks above this are discarded
     public float TagMatchThreshold { get; set; } = 0.3f;     // tag distance cutoff; tags above this are ignored in pre-filter
     public int MaxHistoryTokens { get; set; } = 3500;        // conversation-history budget; trimmed newest-first (see KT/context-window.html)
@@ -552,7 +551,6 @@ Create `src/Backend/Document-Rag.Api/appsettings.json`:
     "TopK": 5,
     "MinChunkChars": 300,
     "MaxChunkChars": 2500,
-    "BreakpointPercentile": 0.95,
     "RelevanceThreshold": 0.5,
     "TagMatchThreshold": 0.3,
     "MaxHistoryTokens": 3500,
@@ -621,8 +619,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AIAgent>(_ => chatClient.CreateAIAgent(
             instructions: PromptBuilder.StaticInstructions));
 
-        // Distributed cache — in-memory for now, swap to Redis by one line change
-        services.AddDistributedMemoryCache();
+        // In-memory cache for chat messages (Phase 7) — see MessageCache
+        services.AddMemoryCache();
+        services.AddSingleton<IMessageCache, MessageCache>();
 
         // Business services — add as needed in later phases
         // services.AddScoped<DocumentIngestionService>();

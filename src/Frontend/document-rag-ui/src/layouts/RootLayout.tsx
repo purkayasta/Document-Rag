@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { Menu } from "lucide-react";
+import { NavLink, Outlet, useNavigate, useParams } from "react-router";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { ModeToggle } from "@/components/mode-toggle";
+import { Sidebar } from "@/components/Sidebar";
+import { useSessions } from "@/hooks/useSessions";
+import { useDocuments } from "@/hooks/useDocuments";
+
+const linkClass = ({ isActive }: { isActive: boolean }) =>
+  isActive ? "text-foreground" : "text-muted-foreground";
+
+export function RootLayout() {
+  const navigate = useNavigate();
+  const { sessionId } = useParams();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const { sessions, loading: sessionsLoading, createSession, renameSession, deleteSession } =
+    useSessions();
+  const { documents, loading: documentsLoading, uploading, uploadDocument, deleteDocument } =
+    useDocuments();
+
+  async function handleNewChat() {
+    const id = await createSession();
+    if (id !== null) navigate(`/chat/${id}`);
+    setMobileOpen(false);
+  }
+
+  function handleSelectSession(id: number) {
+    navigate(`/chat/${id}`);
+    setMobileOpen(false);
+  }
+
+  const sidebar = (
+    <Sidebar
+      sessions={sessions}
+      sessionsLoading={sessionsLoading}
+      activeSessionId={sessionId ? Number(sessionId) : undefined}
+      onSelectSession={handleSelectSession}
+      onNewChat={handleNewChat}
+      onRenameSession={renameSession}
+      onDeleteSession={deleteSession}
+      documents={documents}
+      documentsLoading={documentsLoading}
+      uploading={uploading}
+      onUploadDocument={uploadDocument}
+      onDeleteDocument={deleteDocument}
+    />
+  );
+
+  return (
+    <div className="flex h-svh flex-col">
+      <header className="flex items-center gap-2 border-b px-3 py-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="md:hidden"
+          onClick={() => setMobileOpen(true)}
+        >
+          <Menu />
+        </Button>
+        <NavLink to="/" className="font-medium text-foreground">
+          Document-Rag
+        </NavLink>
+        <nav className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" render={<NavLink to="/" className={linkClass} />}>
+            Chat
+          </Button>
+          <Button variant="ghost" size="sm" render={<NavLink to="/logs" className={linkClass} />}>
+            Logs
+          </Button>
+        </nav>
+        <div className="ml-auto">
+          <ModeToggle />
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="hidden w-64 shrink-0 border-r md:block">{sidebar}</aside>
+
+        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+          <SheetContent side="left" className="p-0">
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            {sidebar}
+          </SheetContent>
+        </Sheet>
+
+        <main className="min-w-0 flex-1">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -5,9 +5,6 @@ using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
-// Static instructions are baked into the agent once at DI time (StaticInstructions, const).
-// Everything that varies per turn — which chunks were retrieved, how confident, how many sources —
-// is built fresh each request by BuildTurnContext and travels with that one RunStreamingAsync call.
 public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilder> logger)
 {
     public const string StaticInstructions =
@@ -19,13 +16,8 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilde
 
     private float RelevanceThreshold => ragOptions.Value.RelevanceThreshold;
 
-    /// <summary>
-    /// Returns null when no chunk passes the relevance threshold — the caller short-circuits the agent call.
-    /// Otherwise returns the per-turn context block to send alongside the user's question.
-    /// </summary>
     public string? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)
     {
-        // Filter by relevance; ordering (ASC by distance) is preserved from the search.
         var chunks = rawChunks.Where(c => c.Distance <= RelevanceThreshold).ToList();
         if (chunks.Count == 0)
         {

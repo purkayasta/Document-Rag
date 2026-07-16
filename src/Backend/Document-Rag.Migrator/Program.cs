@@ -6,7 +6,6 @@ var connectionString = args.Length > 0
     : Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
       ?? throw new InvalidOperationException("Connection string not provided.");
 
-// Create the database if it does not exist
 EnsureDatabase.For.PostgresqlDatabase(connectionString);
 
 var upgrader = DeployChanges.To

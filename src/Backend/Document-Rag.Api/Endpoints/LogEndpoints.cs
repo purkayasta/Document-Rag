@@ -7,14 +7,12 @@ public static class LogEndpoints
 {
     public static void MapLogEndpoints(this WebApplication app)
     {
-        // Live stream (SSE). Plain GET → the frontend can use EventSource.
         app.MapGet("/logs/stream", async (LogBroadcaster broadcaster, HttpResponse response, HttpContext ctx) =>
         {
             response.Headers.ContentType = "text/event-stream";
             response.Headers.CacheControl = "no-cache";
             response.Headers.Connection = "keep-alive";
 
-            // Backfill the recent buffer so the page isn't empty on connect
             foreach (var entry in broadcaster.Recent())
                 await WriteEvent(response, entry);
             await response.Body.FlushAsync();
@@ -30,12 +28,11 @@ public static class LogEndpoints
                         await response.Body.FlushAsync();
                     }
                 }
-                catch (OperationCanceledException) { /* client disconnected — normal */ }
+                catch (OperationCanceledException) { }
             }
             return Results.Empty;
         });
 
-        // Polling fallback — GET /logs?since=<cursor>; the frontend calls this on a timer.
         app.MapGet("/logs", (LogBroadcaster broadcaster, long since = 0) =>
         {
             var (entries, cursor) = broadcaster.Since(since);

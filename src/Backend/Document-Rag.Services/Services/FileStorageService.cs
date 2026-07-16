@@ -7,6 +7,7 @@ namespace Document_Rag.Services.Services;
 public interface IFileStorageService
 {
     Task<string> SaveAsync(byte[] content, string fileName, string hash);
+    Task<byte[]> ReadAsync(string storedPath);
     void Delete(string storedPath);
 }
 
@@ -25,10 +26,12 @@ public class FileStorageService(IOptions<FileStorageOptions> options, ILogger<Fi
         return storedPath;
     }
 
+    public Task<byte[]> ReadAsync(string storedPath) => File.ReadAllBytesAsync(storedPath);
+
     public void Delete(string storedPath)
     {
         try { File.Delete(storedPath); }
-        catch (FileNotFoundException) { }       // already gone is not an error
+        catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
         logger.LogInformation("Deleted file {StoredPath}", storedPath);
     }

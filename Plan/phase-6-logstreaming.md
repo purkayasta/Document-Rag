@@ -300,8 +300,8 @@ Inject `ILogger<T>` (constructor injection — DI) into every service and add st
 
 | Where | Level | What to log |
 |---|---|---|
-| `DocumentIngestionService` | Information | ingest start (`{FileName}`, `{Bytes}`), dedup hit (409), auto-replace, semantic chunk count + boundary count, embedding batches, tags written, done |
-| `ChunkingService` | Debug | sentence count per section, computed breakpoint threshold, resulting chunk count |
+| `DocumentIngestionService` | Information | ingest start (`{FileName}`, `{Bytes}`), dedup hit (409), auto-replace, chunk count, embedding batches, tags written, done |
+| `ChunkingService` | Debug | resulting chunk count |
 | `VectorSearchService` | Information / Debug | tag-matched doc count; chunk count returned; per-chunk distances at Debug |
 | `PromptBuilder` | Information | no-context short-circuit (question had no chunks over threshold) |
 | Chat endpoint | Information | message received, stream start/end, assistant length, title generated |

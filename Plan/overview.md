@@ -16,12 +16,12 @@ A local RAG (Retrieval-Augmented Generation) system where users upload documents
 | ORM | EF Core 10 | `Npgsql.EntityFrameworkCore.PostgreSQL` provider + `Pgvector.EntityFrameworkCore` maps the `vector` column type; `.CosineDistance()` translates to pgvector's `<=>` operator |
 | Migrations | DbUp (Postgres) | Plain SQL scripts embedded in a dedicated console project; run automatically as a Docker service on every `docker-compose up` |
 | AI Abstraction | Microsoft.Extensions.AI + Microsoft Agent Framework (MAF) + Microsoft.Extensions.AI.Ollama | `IChatClient`/`IEmbeddingGenerator` (MEAI) give provider-agnostic chat + embeddings; MAF's `ChatClientAgent` + `AgentThread` sit on top for conversation-state management, streaming, and a middleware pipeline (caching/telemetry) — without SK's heavier Kernel/plugin/planner surface we don't need |
-| Embeddings | Ollama — `nomic-embed-text` (768 dims) | Local, fast, strong English retrieval quality (~500MB VRAM); also used per-sentence during semantic chunking |
+| Embeddings | Ollama — `nomic-embed-text` (768 dims) | Local, fast, strong English retrieval quality (~500MB VRAM); one embedding call per chunk at ingestion, one per query |
 | LLM | Ollama — `phi4-mini` | ~2.3GB VRAM (Q4); Microsoft-built for precise instruction following — critical for RAG accuracy |
 | File Storage | Local filesystem (`./uploads`) | MVP scope |
 | Containerization | Docker Compose | Postgres + API (+ Grafana/Loki/Alloy for logs) in containers; Ollama runs on host with GPU |
 | Primary keys | `BIGINT` identity (`GENERATED ALWAYS AS IDENTITY`) | DB-generated incremental IDs — sequential, compact, best B-tree locality; assigned by Postgres, never the app |
-| Caching | `IDistributedCache` (in-memory → Redis-ready) | Reduces GPU load by caching embeddings and vector search results |
+| Caching | `IMemoryCache` (in-process) | Caches chat messages per session, avoiding repeated Postgres reads on every chat turn |
 | Observability | OpenTelemetry Logging (OTLP) → Grafana Loki + Grafana | Vendor-neutral log pipeline; same OTLP data path could carry traces/metrics later for free — replaces a Serilog-specific sink model |
 
 ---
@@ -58,30 +58,27 @@ A local RAG (Retrieval-Augmented Generation) system where users upload documents
 
 ## Chunking & RAG Parameters
 
-Chunking is **semantic**, not fixed-size: markdown headers are hard section boundaries (context-aware, never crossed), then within each section, sentences are grouped by meaning — a chunk boundary is placed wherever consecutive sentences stop being topically similar. See "Chunking Strategy" below for the full algorithm.
+Chunking is **fixed-size within structural boundaries**, not semantic: markdown headers are hard section boundaries (context-aware, never crossed), then within each section, sentences are greedily packed into chunks up to a max size. See "Chunking Strategy" below for the full algorithm.
 
 | Parameter | Value | Notes |
 |---|---|---|
 | Hard boundary | Markdown headers (`^#{1,3} `) | Sections never merge across a header — keeps citations meaningful |
-| Breakpoint signal | Cosine distance between consecutive sentence embeddings | A distance above the breakpoint threshold = topic shift = cut here |
-| Breakpoint threshold | 95th percentile of a section's own distance distribution | Adaptive per document — no single global "magic number" cosine cutoff |
 | Min chunk size | ~300 chars | Below this, merge with the neighboring chunk — avoids tiny, low-context fragments |
-| Max chunk size | ~2500 chars (~600 tokens) | Hard ceiling — a chunk is force-split at the best available sentence boundary if semantic grouping alone would exceed it (`nomic-embed-text` max is 8192 tokens, so this is a quality, not a limit, guardrail) |
-| Overlap | 1 trailing sentence carried into the next chunk | Cheap continuity safeguard at a topic boundary; semantic grouping already minimizes context loss, so no large fixed overlap is needed |
+| Max chunk size | ~2500 chars (~600 tokens) | Hard ceiling — sentences are packed up to this size, then a new chunk starts (`nomic-embed-text` max is 8192 tokens, so this is a quality, not a limit, guardrail) |
+| Overlap | 1 trailing sentence carried into the next chunk | Cheap continuity safeguard at a chunk boundary |
 | Top-K | 5 | Configurable; injected context size now varies with actual chunk length instead of a fixed 5×500 tokens |
 | Relevance threshold | 0.5 (cosine distance) | Chunks above this are discarded before the LLM call |
 | Tag match threshold | 0.3 (cosine distance) | Documents above this are excluded from the tag pre-filter |
 
-### Chunking Strategy (context-aware + semantic)
+### Chunking Strategy (context-aware + fixed-size)
 
 1. **Structural split (hard boundaries)** — split the markdown on headers first. A chunk never spans two sections; this is what makes `[Source: filename]` citations meaningful instead of citing a fragment straddling two unrelated topics.
 2. **Sentence split within each section** — split section text into sentences.
-3. **Embed every sentence** (batched calls to `nomic-embed-text` — this is the extra cost vs. fixed chunking; it's a one-time ingestion cost, not a per-query cost).
-4. **Compute breakpoints** — cosine distance between each pair of consecutive sentence embeddings. Distances at or above the section's own 95th-percentile distance mark a topic shift; group sentences between breakpoints into a candidate chunk.
-5. **Enforce size guardrails** — merge candidate chunks below `MinChunkChars` into a neighbor; force-split (at the nearest sentence boundary) any candidate chunk above `MaxChunkChars`.
-6. **Re-embed the final chunk text** for storage — sentence-level embeddings are only used to find boundaries; the stored `DocumentChunks.Embedding` is computed from the finished chunk, which is what's actually retrieved and shown to the LLM.
+3. **Greedily pack sentences into chunks** — accumulate sentences into the current chunk until adding the next one would exceed `MaxChunkChars`, then start a new chunk. No embedding calls during this step.
+4. **Enforce min-size guardrail** — merge candidate chunks below `MinChunkChars` into a neighbor.
+5. **Embed the final chunk text** for storage — the stored `DocumentChunks.Embedding` is computed from the finished chunk, which is what's actually retrieved and shown to the LLM. This is the only embedding call per document (no separate sentence-level pass).
 
-No LLM calls during chunking — only embedding calls, same model already used for retrieval.
+No LLM calls during chunking, and only one embedding pass per document — same model already used for retrieval.
 
 ---
 
@@ -148,7 +145,7 @@ All tables live in a dedicated **`rag`** schema (never Postgres's default `publi
 | Id | BIGINT | PK, identity — `GENERATED ALWAYS AS IDENTITY`, DB-assigned (from `BaseEntity`) |
 | DocumentId | BIGINT | FK → `rag.Document` **ON DELETE CASCADE** |
 | ChunkIndex | INT | Order within document |
-| Content | TEXT | Semantically-bounded chunk of the document (~300–2500 chars) |
+| Content | TEXT | Section-bounded, fixed-size chunk of the document (~300–2500 chars) |
 | Embedding | vector(768) | Chunk embedding for similarity search — HNSW-indexed |
 | CreatedAt | TIMESTAMPTZ | from `BaseEntity` |
 | UpdatedAt | TIMESTAMPTZ | from `BaseEntity` |
@@ -201,13 +198,13 @@ Save file to ./uploads/<hash>_<sanitized_filename>
 Save Document row (FileName, StoredPath, ContentHash, MarkdownContent)
     │
     ▼
-Chunk the markdown (semantic chunking)
+Chunk the markdown (fixed-size chunking)
     │  Split on headers (hard section boundaries) → split into sentences
-    │  Embed every sentence → cut at topic-shift breakpoints (95th percentile distance)
-    │  Enforce min/max chunk size guardrails; carry 1 trailing sentence as overlap
+    │  Greedily pack sentences up to MaxChunkChars → enforce MinChunkChars guardrail
+    │  Carry 1 trailing sentence as overlap
     │
     ▼
-Re-embed each finished chunk in batches of 5
+Embed each finished chunk in batches of 5
     │  IEmbeddingGenerator<string,Embedding<float>> → Ollama nomic-embed-text → Pgvector.Vector(768)
     │
     ▼
@@ -298,12 +295,9 @@ Fire-and-forget: auto-generate session title (first exchange only)
 
 ## Caching Strategy (Phase 7)
 
-All caching uses `IDistributedCache` — in-memory now, swap to Redis by changing one line in `Program.cs`.
-
-| Cache | Key | Expiry | What it avoids |
-|---|---|---|---|
-| Embedding cache | SHA-256 of question text | 1 hour | Ollama embedding call for repeated questions |
-| Search result cache | SHA-256 of embedding + document version | 5 min sliding | SQL vector search for same question |
+In-memory only (`IMemoryCache`, single process) — no Redis, no distributed cache. Only chat messages
+are cached, via a per-session `List<Message>` behind `IMessageCache`, wrapped by `SessionService`. See
+`Plan/phase-7-caching.md` for the read/write/invalidation details.
 
 Both caches are invalidated (via a version token bump) on every document upload or delete. LLM responses are not cached — conversation history changes every turn. Conversation state itself is not a cache — it's the `Sessions.AgentThreadState` column (Phase 3), persisted, not evicted.
 
@@ -410,9 +404,9 @@ Document-Rag/
 | Phase | Scope |
 |---|---|
 | 1 | Backend foundation — .NET 10 minimal API, EF Core 10 + PostgreSQL/pgvector, Docker Compose, MAF wiring, health check |
-| 2 | Document ingestion — upload, dedup, auto-replace, converters, semantic chunking, embeddings, tags, cascade delete |
+| 2 | Document ingestion — upload, dedup, auto-replace, converters, fixed-size chunking, embeddings, tags, cascade delete |
 | 3 | RAG query pipeline — tag-aware vector search, dynamic per-turn context, MAF agent + thread streaming, SSE |
 | 4 | Conversation history — session CRUD, message persistence, auto-title |
 | 5 | Frontend — React 19 + Vite + shadcn/ui (Tailwind v4), chat UI, session sidebar, document upload panel, light/dark theming |
 | 6 | LogStreaming — OpenTelemetry logging → Loki/Grafana, live SSE `/logs` stream, frontend `/logs` page + nav, app-wide instrumentation |
-| 7 | Caching — `IDistributedCache` over embeddings + search; version-token invalidation |
+| 7 | Caching — `IMemoryCache` over chat messages, read-through + write-through via `SessionService` |

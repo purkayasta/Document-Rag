@@ -6,7 +6,7 @@ namespace Document_Rag.Services.Infrastructure;
 
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
-    public const string Schema = "rag";   // single source of truth; mirrors the DbUp scripts (1.2.1)
+    public const string Schema = "rag";
 
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
@@ -15,11 +15,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        // DbUp owns the schema; HasPostgresExtension just declares the extension in EF's model (no-op here).
         modelBuilder.HasPostgresExtension("vector");
-
-        // Declare the Postgres enum type (created by DbUp) so EF knows about it.
-        // Runtime serialization is wired on the data source with MapEnum (see ServiceCollectionExtensions).
         modelBuilder.HasPostgresEnum<MessageRole>(Schema, "message_role");
 
         modelBuilder.ApplyConfiguration(new DocumentConfiguration(Schema));
@@ -53,7 +49,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             else if (entry.State == EntityState.Modified)
             {
                 entry.Entity.UpdatedAt = now;
-                entry.Property(e => e.CreatedAt).IsModified = false;   // preserve the original insert time
+                entry.Property(e => e.CreatedAt).IsModified = false;
             }
         }
     }

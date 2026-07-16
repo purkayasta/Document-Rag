@@ -8,5 +8,5 @@ public class DocumentChunk : BaseEntity
     public Document Document { get; set; } = null!;
     public int ChunkIndex { get; set; }
     public string Content { get; set; } = string.Empty;
-    public Vector Embedding { get; set; } = null!;   // mapped to vector(768)
+    public Vector Embedding { get; set; } = null!;
 }

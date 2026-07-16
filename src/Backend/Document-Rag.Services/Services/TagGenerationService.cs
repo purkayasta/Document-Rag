@@ -5,8 +5,6 @@ using Pgvector;
 
 namespace Document_Rag.Services.Services;
 
-// One-shot LLM tagging + a centroid embedding of the tags for semantic document pre-filtering.
-// Uses the raw IChatClient directly — no multi-turn state, so MAF's agent/thread adds nothing here.
 public class TagGenerationService(
     IChatClient chatClient,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
@@ -28,7 +26,6 @@ public class TagGenerationService(
         var result = await chatClient.GetResponseAsync(messages);
         var raw = string.IsNullOrWhiteSpace(result.Text) ? "[]" : result.Text.Trim();
 
-        // phi4-mini often wraps the array in prose or markdown fences — extract the JSON array span
         var start = raw.IndexOf('[');
         var end = raw.LastIndexOf(']');
         if (start >= 0 && end > start) raw = raw[start..(end + 1)];
@@ -43,7 +40,6 @@ public class TagGenerationService(
 
         if (tags.Count == 0) return ([], null);
 
-        // Normalise tags
         tags = tags
             .Select(t => t.Trim().ToLowerInvariant())
             .Where(t => t.Length > 0)
@@ -51,7 +47,6 @@ public class TagGenerationService(
             .Distinct()
             .ToList();
 
-        // Embed all tags in one batch, then average into a single centroid
         var embeddings = await embeddingGenerator.GenerateAsync(tags);
         var centroid = ComputeCentroid(embeddings);
 

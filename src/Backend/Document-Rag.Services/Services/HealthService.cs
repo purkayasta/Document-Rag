@@ -1,0 +1,38 @@
+using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Document_Rag.Services.Infrastructure;
+using Document_Rag.Services.Options;
+
+namespace Document_Rag.Services.Services;
+
+public record HealthReport(
+    bool DatabaseOk,
+    bool EmbeddingModelOk,
+    bool ChatModelOk,
+    string EmbeddingModel,
+    string ChatModel);
+
+public interface IHealthService
+{
+    Task<HealthReport> CheckAsync();
+}
+
+public class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOptions<OllamaOptions> opts) : IHealthService
+{
+    private record OllamaTags(List<OllamaModel> Models);
+    private record OllamaModel(string Name);
+
+    public async Task<HealthReport> CheckAsync()
+    {
+        var dbOk = await db.Database.CanConnectAsync();
+
+        var http = httpFactory.CreateClient();
+        var tags = await http.GetFromJsonAsync<OllamaTags>($"{opts.Value.BaseUrl}/api/tags");
+        var modelNames = tags?.Models.Select(m => m.Name).ToList() ?? [];
+        var embeddingOk = modelNames.Any(n => n.Contains(opts.Value.EmbeddingModel));
+        var chatOk = modelNames.Any(n => n.Contains(opts.Value.ChatModel));
+
+        return new HealthReport(dbOk, embeddingOk, chatOk, opts.Value.EmbeddingModel, opts.Value.ChatModel);
+    }
+}
