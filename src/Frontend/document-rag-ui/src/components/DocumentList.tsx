@@ -24,7 +24,7 @@ export function DocumentList({ documents, uploading, loading, onDelete }: Docume
   }
 
   return (
-    <ScrollArea className="max-h-48">
+    <ScrollArea className="h-full">
       <div className="flex flex-col gap-0.5 px-1">
         {uploading.map((file) => (
           <div key={file.id} className="flex flex-col gap-1 px-2 py-1.5">
@@ -32,8 +32,13 @@ export function DocumentList({ documents, uploading, loading, onDelete }: Docume
             <Progress value={file.progress} className="h-1.5" />
           </div>
         ))}
-        {documents.map((document) => (
-          <DocumentItem key={document.id} document={document} onDelete={() => onDelete(document.id)} />
+        {documents.map((document, index) => (
+          <DocumentItem
+            key={document.id}
+            index={index + 1}
+            document={document}
+            onDelete={() => onDelete(document.id)}
+          />
         ))}
       </div>
     </ScrollArea>

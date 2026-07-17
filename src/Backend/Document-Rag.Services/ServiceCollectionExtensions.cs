@@ -5,10 +5,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Agents.AI;
-using Npgsql;
 using Document_Rag.Services.BackgroundServices;
 using Document_Rag.Services.Infrastructure;
-using Document_Rag.Services.Models;
 using Document_Rag.Services.Options;
 using Document_Rag.Services.Services;
 using Document_Rag.Services.Services.Converters;
@@ -23,14 +21,8 @@ public static class ServiceCollectionExtensions
         services.Configure<FileStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<RagOptions>(configuration.GetSection("Rag"));
 
-        var dataSourceBuilder = new NpgsqlDataSourceBuilder(
-            configuration.GetConnectionString("DefaultConnection"));
-        dataSourceBuilder.UseVector();
-        dataSourceBuilder.MapEnum<MessageRole>("rag.message_role");
-        var dataSource = dataSourceBuilder.Build();
-
         services.AddDbContext<AppDbContext>(opt =>
-            opt.UseNpgsql(dataSource, npgsqlOpts => npgsqlOpts.UseVector()));
+            opt.UseNpgsql(configuration.GetConnectionString("DefaultConnection"), AppDbContext.ConfigureProvider));
 
         var ollamaOptions = configuration.GetSection("Ollama").Get<OllamaOptions>()!;
 
@@ -47,7 +39,7 @@ public static class ServiceCollectionExtensions
             instructions: PromptBuilder.StaticInstructions));
 
         services.AddMemoryCache();
-        services.AddSingleton<IMessageCache, MessageCache>();
+        services.AddSingleton<ISessionCache, SessionCacheService>();
 
         services.AddScoped<IChunkingService, ChunkingService>();
         services.AddScoped<DocumentConverterService>();

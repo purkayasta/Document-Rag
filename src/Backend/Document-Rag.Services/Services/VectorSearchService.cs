@@ -28,13 +28,12 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
             query = query.Where(c => matchedDocIds.Contains(c.DocumentId));
 
         var results = await query
+            .OrderBy(c => c.Embedding.CosineDistance(queryVector))
+            .Take(opts.TopK)
             .Select(c => new ChunkSearchResult(
                 c.Content,
                 c.Document.FileName,
-                c.ChunkIndex,
                 c.Embedding.CosineDistance(queryVector)))
-            .OrderBy(r => r.Distance)
-            .Take(opts.TopK)
             .ToListAsync();
 
         logger.LogInformation("Tag-matched {DocCount} docs; returning {ChunkCount} chunks", matchedDocIds.Count, results.Count);
@@ -42,4 +41,4 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
     }
 }
 
-public record ChunkSearchResult(string Content, string FileName, int ChunkIndex, double Distance);
+public record ChunkSearchResult(string Content, string FileName, double Distance);

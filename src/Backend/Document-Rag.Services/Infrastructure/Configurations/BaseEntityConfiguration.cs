@@ -13,7 +13,7 @@ public abstract class BaseEntityConfiguration<TEntity>(string schema)
     {
         builder.ToTable(TableName, schema);
         builder.HasKey(e => e.Id);
-        builder.Property(e => e.Id).ValueGeneratedOnAdd();
+        builder.Property(e => e.Id).UseIdentityAlwaysColumn();
         builder.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
         builder.Property(e => e.UpdatedAt).HasDefaultValueSql("now()");
         ConfigureEntity(builder);

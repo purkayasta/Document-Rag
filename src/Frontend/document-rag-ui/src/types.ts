@@ -6,6 +6,8 @@ export interface MessageDto {
   role: MessageRole;
   content: string;
   createdAt: string;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
 }
 
 export interface SessionListItemDto {

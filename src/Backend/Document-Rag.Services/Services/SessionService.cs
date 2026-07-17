@@ -21,17 +21,19 @@ public interface ISessionService
     Task<Session?> RenameSessionAsync(long sessionId, string title);
     Task<bool> DeleteSessionAsync(long sessionId);
     Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId);
-    Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content);
+    Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content,
+        int? promptTokens = null, int? completionTokens = null);
     Task<bool> SessionExistsAsync(long sessionId);
 }
 
-public class SessionService(AppDbContext db, IMessageCache messageCache, ILogger<SessionService> logger) : ISessionService
+public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger<SessionService> logger) : ISessionService
 {
     public async Task<Session> CreateSessionAsync()
     {
         var session = new Session();
         db.Sessions.Add(session);
         await db.SaveChangesAsync();
+        sessionCache.SetSession(session);
 
         logger.LogInformation("Created session {SessionId}", session.Id);
         return session;
@@ -55,10 +57,10 @@ public class SessionService(AppDbContext db, IMessageCache messageCache, ILogger
 
     public async Task<Session?> GetSessionWithMessagesAsync(long sessionId)
     {
-        var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId);
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
         if (session is null) return null;
 
-        session.Messages = await messageCache.GetOrLoadAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        session.Messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
         return session;
     }
 
@@ -69,6 +71,7 @@ public class SessionService(AppDbContext db, IMessageCache messageCache, ILogger
 
         session.Title = title.Trim();
         await db.SaveChangesAsync();
+        sessionCache.SetSession(session);
 
         logger.LogInformation("Renamed session {SessionId}", session.Id);
         return session;
@@ -81,7 +84,7 @@ public class SessionService(AppDbContext db, IMessageCache messageCache, ILogger
 
         db.Sessions.Remove(session);
         await db.SaveChangesAsync();
-        messageCache.Invalidate(sessionId);
+        sessionCache.Invalidate(sessionId);
 
         logger.LogInformation("Deleted session {SessionId}", sessionId);
         return true;
@@ -89,29 +92,42 @@ public class SessionService(AppDbContext db, IMessageCache messageCache, ILogger
 
     public async Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId)
     {
-        if (!await SessionExistsAsync(sessionId)) return null;
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
+        if (session is null) return null;
 
-        return await messageCache.GetOrLoadAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        return await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
     }
 
-    public async Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content)
+    public async Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content,
+        int? promptTokens = null, int? completionTokens = null)
     {
-        var messages = await messageCache.GetOrLoadAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        var messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
 
-        var message = new Message { SessionId = sessionId, Role = role, Content = content };
+        var message = new Message
+        {
+            SessionId = sessionId,
+            Role = role,
+            Content = content,
+            PromptTokens = promptTokens,
+            CompletionTokens = completionTokens
+        };
         messages.Add(message);
 
-        var session = await db.Sessions.FindAsync(sessionId);
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
         if (session is not null) db.Update(session);
 
         db.Messages.Add(message);
         await db.SaveChangesAsync();
+        if (session is not null) sessionCache.SetSession(session);
 
         return message;
     }
 
     public Task<bool> SessionExistsAsync(long sessionId) =>
         db.Sessions.AnyAsync(s => s.Id == sessionId);
+
+    private Task<Session?> LoadSessionFromDbAsync(long sessionId) =>
+        db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId);
 
     private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId) =>
         db.Messages

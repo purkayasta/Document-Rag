@@ -8,6 +8,12 @@ public sealed class DocumentChunkConfiguration(string schema) : BaseEntityConfig
 {
     protected override string TableName => "DocumentChunk";
 
-    protected override void ConfigureEntity(EntityTypeBuilder<DocumentChunk> builder) =>
+    protected override void ConfigureEntity(EntityTypeBuilder<DocumentChunk> builder)
+    {
         builder.Property(c => c.Embedding).HasColumnType("vector(768)");
+        builder.HasIndex(c => c.Embedding)
+            .HasMethod("hnsw")
+            .HasOperators("vector_cosine_ops")
+            .HasDatabaseName("IX_DocumentChunk_Embedding");
+    }
 }

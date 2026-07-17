@@ -7,6 +7,8 @@ builder.AddApiServices();
 
 var app = builder.Build();
 
+await app.MigrateDatabaseAsync();
+
 app.UseApiPipeline();
 app.MapApiEndpoints();
 

@@ -6,7 +6,6 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ModeToggle } from "@/components/mode-toggle";
 import { Sidebar } from "@/components/Sidebar";
 import { useSessions } from "@/hooks/useSessions";
-import { useDocuments } from "@/hooks/useDocuments";
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? "text-foreground" : "text-muted-foreground";
@@ -18,8 +17,6 @@ export function RootLayout() {
 
   const { sessions, loading: sessionsLoading, createSession, renameSession, deleteSession } =
     useSessions();
-  const { documents, loading: documentsLoading, uploading, uploadDocument, deleteDocument } =
-    useDocuments();
 
   async function handleNewChat() {
     const id = await createSession();
@@ -41,11 +38,6 @@ export function RootLayout() {
       onNewChat={handleNewChat}
       onRenameSession={renameSession}
       onDeleteSession={deleteSession}
-      documents={documents}
-      documentsLoading={documentsLoading}
-      uploading={uploading}
-      onUploadDocument={uploadDocument}
-      onDeleteDocument={deleteDocument}
     />
   );
 
@@ -61,14 +53,20 @@ export function RootLayout() {
           <Menu />
         </Button>
         <NavLink to="/" className="font-medium text-foreground">
-          Document-Rag
+          Document Rag
         </NavLink>
         <nav className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" render={<NavLink to="/" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/" className={linkClass} />}>
             Chat
           </Button>
-          <Button variant="ghost" size="sm" render={<NavLink to="/logs" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/documents" className={linkClass} />}>
+            Documents
+          </Button>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/logs" className={linkClass} />}>
             Logs
+          </Button>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/health" className={linkClass} />}>
+            Health
           </Button>
         </nav>
         <div className="ml-auto">

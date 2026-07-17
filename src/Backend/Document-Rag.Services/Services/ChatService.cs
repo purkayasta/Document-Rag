@@ -12,7 +12,7 @@ namespace Document_Rag.Services.Services;
 
 public abstract record ChatStreamEvent;
 public sealed record ChatToken(string Content) : ChatStreamEvent;
-public sealed record ChatCompleted(long MessageId, bool NoContext) : ChatStreamEvent;
+public sealed record ChatCompleted(long MessageId, bool NoContext, int? PromptTokens = null, int? CompletionTokens = null) : ChatStreamEvent;
 
 public interface IChatService
 {
@@ -78,20 +78,28 @@ public class ChatService(
 
         var agentSession = await agent.CreateSessionAsync();
         var fullResponse = new StringBuilder();
+        int? promptTokens = null;
+        int? completionTokens = null;
 
         await foreach (var update in agent.RunStreamingAsync(messages, agentSession, runOptions))
         {
+            foreach (var usage in update.Contents.OfType<UsageContent>())
+            {
+                if (usage.Details.InputTokenCount is { } inp) promptTokens = (int)inp;
+                if (usage.Details.OutputTokenCount is { } outp) completionTokens = (int)outp;
+            }
+
             if (string.IsNullOrEmpty(update.Text)) continue;
             fullResponse.Append(update.Text);
             yield return new ChatToken(update.Text);
         }
 
         var assistantMessage = await sessionService.AddMessageAsync(
-            sessionId, MessageRole.Assistant, fullResponse.ToString());
+            sessionId, MessageRole.Assistant, fullResponse.ToString(), promptTokens, completionTokens);
 
         logger.LogInformation("Streamed answer for session {SessionId} ({Length} chars)", sessionId, fullResponse.Length);
 
-        yield return new ChatCompleted(assistantMessage.Id, NoContext: false);
+        yield return new ChatCompleted(assistantMessage.Id, NoContext: false, promptTokens, completionTokens);
 
         if (session.Title == "New Conversation")
             _ = GenerateSessionTitleAsync(session, content);

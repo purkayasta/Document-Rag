@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using Document_Rag.Services.Models;
 using Document_Rag.Services.Infrastructure.Configurations;
 
@@ -8,15 +9,40 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 {
     public const string Schema = "rag";
 
+    private readonly string? connectionString;
+
+    public AppDbContext(string? connectionString) : this(new DbContextOptionsBuilder<AppDbContext>().Options) =>
+        this.connectionString = connectionString;
+
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<Session> Sessions => Set<Session>();
     public DbSet<Message> Messages => Set<Message>();
 
+    public static void ConfigureProvider(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+        npgsql.UseVector();
+        npgsql.MapEnum<MessageRole>("message_role", "rag");
+    }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        if (!optionsBuilder.IsConfigured)
+            optionsBuilder.UseNpgsql(connectionString, ConfigureProvider);
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.HasPostgresExtension("vector");
+        RegisterEnums(modelBuilder);
+        ApplyConfigurations(modelBuilder);
+    }
+
+    private static void RegisterEnums(ModelBuilder modelBuilder) =>
         modelBuilder.HasPostgresEnum<MessageRole>(Schema, "message_role");
+
+    private static void ApplyConfigurations(ModelBuilder modelBuilder)
+    {
+        modelBuilder.HasPostgresExtension("vector");
 
         modelBuilder.ApplyConfiguration(new DocumentConfiguration(Schema));
         modelBuilder.ApplyConfiguration(new DocumentChunkConfiguration(Schema));

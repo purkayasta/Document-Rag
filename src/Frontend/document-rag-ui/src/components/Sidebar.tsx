@@ -1,9 +1,7 @@
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SessionList } from "@/components/SessionList";
-import { DocumentPanel } from "@/components/DocumentPanel";
-import type { UploadingFile } from "@/hooks/useDocuments";
-import type { DocumentDto, SessionListItemDto } from "@/types";
+import type { SessionListItemDto } from "@/types";
 
 interface SidebarProps {
   sessions: SessionListItemDto[];
@@ -13,11 +11,6 @@ interface SidebarProps {
   onNewChat: () => void;
   onRenameSession: (id: number, title: string) => void;
   onDeleteSession: (id: number) => void;
-  documents: DocumentDto[];
-  documentsLoading: boolean;
-  uploading: UploadingFile[];
-  onUploadDocument: (file: File) => void;
-  onDeleteDocument: (id: number) => void;
 }
 
 export function Sidebar({
@@ -28,11 +21,6 @@ export function Sidebar({
   onNewChat,
   onRenameSession,
   onDeleteSession,
-  documents,
-  documentsLoading,
-  uploading,
-  onUploadDocument,
-  onDeleteDocument,
 }: SidebarProps) {
   return (
     <div className="flex h-full flex-col gap-2 p-2">
@@ -50,14 +38,6 @@ export function Sidebar({
           onDelete={onDeleteSession}
         />
       </div>
-
-      <DocumentPanel
-        documents={documents}
-        uploading={uploading}
-        loading={documentsLoading}
-        onUpload={onUploadDocument}
-        onDelete={onDeleteDocument}
-      />
     </div>
   );
 }

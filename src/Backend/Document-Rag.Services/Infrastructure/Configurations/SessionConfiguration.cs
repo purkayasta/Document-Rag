@@ -10,9 +10,12 @@ public sealed class SessionConfiguration(string schema) : BaseEntityConfiguratio
 
     protected override void ConfigureEntity(EntityTypeBuilder<Session> builder)
     {
+        builder.Property(s => s.Title).HasMaxLength(500).HasDefaultValueSql("'New Conversation'");
+
         builder.HasMany(s => s.Messages)
             .WithOne(m => m.Session)
             .HasForeignKey(m => m.SessionId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.Cascade)
+            .HasConstraintName("FK_Message_Session");
     }
 }

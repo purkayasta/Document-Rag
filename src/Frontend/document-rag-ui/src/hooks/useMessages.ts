@@ -50,7 +50,16 @@ export function useMessages(sessionId: number | undefined) {
               ...prev.slice(0, -1),
               { ...prev.at(-1)!, content: prev.at(-1)!.content + token },
             ]),
-          () => {},
+          (done) =>
+            setMessages((prev) => [
+              ...prev.slice(0, -1),
+              {
+                ...prev.at(-1)!,
+                id: done.messageId ?? prev.at(-1)!.id,
+                promptTokens: done.promptTokens,
+                completionTokens: done.completionTokens,
+              },
+            ]),
         );
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to send message");

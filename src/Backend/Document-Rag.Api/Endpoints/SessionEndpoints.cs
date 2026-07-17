@@ -32,7 +32,7 @@ public static class SessionEndpoints
                 session.Title,
                 session.CreatedAt,
                 session.UpdatedAt,
-                session.Messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt))));
+                session.Messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens))));
         });
 
         app.MapPatch("/sessions/{sessionId:long}", async (long sessionId, RenameSessionRequest request, ISessionService sessions) =>
@@ -54,7 +54,7 @@ public static class SessionEndpoints
             var messages = await sessions.GetMessagesAsync(sessionId);
             if (messages is null) return Results.NotFound();
 
-            return Results.Ok(messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt)));
+            return Results.Ok(messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens)));
         });
 
         app.MapPost("/sessions/{sessionId:long}/messages", async (
@@ -81,7 +81,7 @@ public static class SessionEndpoints
                         await WriteEvent(response, new { type = "done", messageId = done.MessageId, noContext = true });
                         break;
                     case ChatCompleted done:
-                        await WriteEvent(response, new { type = "done", messageId = done.MessageId });
+                        await WriteEvent(response, new { type = "done", messageId = done.MessageId, promptTokens = done.PromptTokens, completionTokens = done.CompletionTokens });
                         break;
                 }
             }

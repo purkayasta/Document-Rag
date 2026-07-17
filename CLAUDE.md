@@ -7,28 +7,22 @@ commands (`dotnet new`, `npm create`, scaffolding, migrations), or otherwise beg
 **any** part of this project until the user has given explicit permission for that specific piece
 of work.
 
-- Planning, analysis, reading, searching, and editing files **inside `Plan/`** (or this file) are allowed without asking.
-- Everything else — creating projects, adding source files, editing `src/**`, Dockerfiles,
-  `docker-compose.yml`, package installs, DB scripts — requires the user to say so first.
-- When you believe implementation is the next step, **stop and ask**. Propose what you intend to
-  build and wait for an explicit "yes" before touching anything outside `Plan/`.
 - Permission is per-task and does not carry over. Approval to implement one sub-phase is not
   approval for the next.
 
 ## Project
 
-The design lives in `Plan/` (`overview.md` + `phase-*.md`). Build strictly phase by phase,
-sub-phase by sub-phase, only on explicit approval of each.
+## Documentation
 
-## Reference docs
-
-- `RAG-PIPELINE-MINDMAP.md` — deep dive on the AI/RAG pipeline (chunking, embedding,
-  pgvector storage, retrieval, LLM pass-down), with Mermaid system-flow diagrams. Browsable
-  HTML version at `KT/rag-pipeline-deepdive.html`.
+Detailed architecture analysis lives in `Documentation/` — start at
+`Documentation/README.md` for the index. Covers: system overview, domain model, API
+reference, ingestion pipeline, RAG query pipeline, persistence/infra, and design
+decisions with pros/cons for each major choice. `RAG-PIPELINE-MINDMAP.md` at the repo
+root has a deeper token-by-token walkthrough of the AI/RAG internals specifically.
 
 ## Pattern
 
-Use S.O.L.I.D patterns always here, so that this project became testable out of the box.
+Use S.O.L.I.D, YAGNI, DRY patterns always here, so that this project became testable out of the box.
 
 ## Naming Convention
 

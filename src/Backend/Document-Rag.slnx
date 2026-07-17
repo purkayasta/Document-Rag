@@ -1,5 +1,4 @@
 <Solution>
   <Project Path="Document-Rag.Api/Document-Rag.Api.csproj" />
-  <Project Path="Document-Rag.Migrator/Document-Rag.Migrator.csproj" />
   <Project Path="Document-Rag.Services/Document-Rag.Services.csproj" />
 </Solution>

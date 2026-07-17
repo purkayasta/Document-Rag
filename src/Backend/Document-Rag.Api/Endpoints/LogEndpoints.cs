@@ -41,5 +41,5 @@ public static class LogEndpoints
     }
 
     private static Task WriteEvent(HttpResponse response, LogEntry entry) =>
-        response.WriteAsync($"data: {JsonSerializer.Serialize(entry)}\n\n");
+        response.WriteAsync($"data: {JsonSerializer.Serialize(entry, JsonSerializerOptions.Web)}\n\n");
 }

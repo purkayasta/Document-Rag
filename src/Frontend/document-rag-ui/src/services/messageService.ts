@@ -1,11 +1,13 @@
 import { http } from "@/services/http";
 import type { MessageDto } from "@/types";
 
-interface ChatEvent {
+export interface ChatEvent {
   type: "token" | "done";
   content?: string;
   messageId?: number;
   noContext?: boolean;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
 }
 
 export const messageService = {
@@ -15,7 +17,7 @@ export const messageService = {
     sessionId: number,
     content: string,
     onToken: (token: string) => void,
-    onDone: (messageId: number) => void,
+    onDone: (event: ChatEvent) => void,
   ): Promise<void> {
     const response = await fetch(`/api/sessions/${sessionId}/messages`, {
       method: "POST",
@@ -40,7 +42,7 @@ export const messageService = {
         if (!line.startsWith("data: ")) continue;
         const event = JSON.parse(line.slice(6)) as ChatEvent;
         if (event.type === "token" && event.content !== undefined) onToken(event.content);
-        if (event.type === "done" && event.messageId !== undefined) onDone(event.messageId);
+        if (event.type === "done") onDone(event);
       }
     }
   },

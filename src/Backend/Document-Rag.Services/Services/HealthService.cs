@@ -8,6 +8,7 @@ namespace Document_Rag.Services.Services;
 
 public record HealthReport(
     bool DatabaseOk,
+    string DatabaseName,
     bool EmbeddingModelOk,
     bool ChatModelOk,
     string EmbeddingModel,
@@ -26,6 +27,7 @@ public class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOpt
     public async Task<HealthReport> CheckAsync()
     {
         var dbOk = await db.Database.CanConnectAsync();
+        var dbName = db.Database.GetDbConnection().Database;
 
         var http = httpFactory.CreateClient();
         var tags = await http.GetFromJsonAsync<OllamaTags>($"{opts.Value.BaseUrl}/api/tags");
@@ -33,6 +35,6 @@ public class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOpt
         var embeddingOk = modelNames.Any(n => n.Contains(opts.Value.EmbeddingModel));
         var chatOk = modelNames.Any(n => n.Contains(opts.Value.ChatModel));
 
-        return new HealthReport(dbOk, embeddingOk, chatOk, opts.Value.EmbeddingModel, opts.Value.ChatModel);
+        return new HealthReport(dbOk, dbName, embeddingOk, chatOk, opts.Value.EmbeddingModel, opts.Value.ChatModel);
     }
 }

@@ -11,9 +11,9 @@ public static class HealthEndpoints
             var report = await health.CheckAsync();
             return Results.Ok(new
             {
-                database = report.DatabaseOk ? "ok" : "error",
-                embeddingModel = report.EmbeddingModelOk ? "ok" : $"not found ({report.EmbeddingModel})",
-                chatModel = report.ChatModelOk ? "ok" : $"not found ({report.ChatModel})"
+                database = new { ok = report.DatabaseOk, name = report.DatabaseName },
+                embeddingModel = new { ok = report.EmbeddingModelOk, name = report.EmbeddingModel },
+                chatModel = new { ok = report.ChatModelOk, name = report.ChatModel }
             });
         });
     }
