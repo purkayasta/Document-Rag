@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Document-Rag — Architecture Guide</title>
+<meta name="description" content="Single-page architecture guide and roadmap for Document-Rag: overview, domain model, API, ingestion, RAG pipeline, infra, design decisions, frontend." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0f1115;
+    --surface:#171a21;
+    --surface-2:#1d212a;
+    --border:#262b35;
+    --text:#e6e8ec;
+    --text-muted:#9096a3;
+    --accent:#5eead4;
+    --accent-strong:#2dd4bf;
+    --accent-contrast:#04211d;
+    --danger:#f87171;
+    --warning:#fbbf24;
+    --success:#4ade80;
+    --diagram-bg:#eef2ff;
+    --diagram-text:#1a1d24;
+    --diagram-line:#5b6270;
+    --diagram-border:#7c8cff;
+    --code-bg:#11151c;
+    --shadow: 0 8px 24px rgba(0,0,0,0.35);
+  }
+  :root[data-theme="light"]{
+    --bg:#f6f7f9;
+    --surface:#ffffff;
+    --surface-2:#f0f2f5;
+    --border:#e2e5ea;
+    --text:#1a1d24;
+    --text-muted:#5b6270;
+    --accent:#0d9488;
+    --accent-strong:#0f766e;
+    --accent-contrast:#ecfdf5;
+    --danger:#dc2626;
+    --warning:#b45309;
+    --success:#15803d;
+    --code-bg:#eef0f3;
+    --shadow: 0 6px 18px rgba(20,20,30,0.08);
+  }
+  @media (prefers-color-scheme: light){
+    :root:not([data-theme="dark"]){
+      --bg:#f6f7f9; --surface:#ffffff; --surface-2:#f0f2f5; --border:#e2e5ea;
+      --text:#1a1d24; --text-muted:#5b6270; --accent:#0d9488; --accent-strong:#0f766e;
+      --accent-contrast:#ecfdf5; --danger:#dc2626; --warning:#b45309; --success:#15803d;
+      --code-bg:#eef0f3; --shadow: 0 6px 18px rgba(20,20,30,0.08);
+    }
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Inter", system-ui, sans-serif;
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2,h3,h4{
+    font-family:ui-monospace, monospace;
+    font-weight:600;
+    text-wrap:balance;
+    letter-spacing:-0.01em;
+  }
+  code, .mono{ font-family:ui-monospace, monospace; }
+  a{ color:var(--accent-strong); }
+  ::selection{ background:var(--accent); color:var(--accent-contrast); }
+
+  /* ---------- App shell ---------- */
+  .app{
+    display:grid;
+    grid-template-columns: 280px 1fr;
+    min-height:100vh;
+  }
+  @media (max-width: 900px){
+    .app{ grid-template-columns: 1fr; }
+    .sidebar{ position:sticky; top:0; z-index:20; }
+  }
+
+  .sidebar{
+    background:var(--surface);
+    border-right:1px solid var(--border);
+    padding:24px 18px;
+    display:flex;
+    flex-direction:column;
+    gap:20px;
+    height:100vh;
+    position:sticky;
+    top:0;
+    overflow-y:auto;
+  }
+  @media (max-width: 900px){ .sidebar{ height:auto; } }
+
+  .brand{
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+    padding:0 4px 12px;
+    border-bottom:1px solid var(--border);
+  }
+  .brand .mark{
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+    font-family:ui-monospace, monospace;
+    font-size:15px;
+    font-weight:700;
+    color:var(--text);
+  }
+  .brand .mark .dot{
+    width:9px;height:9px;border-radius:50%;
+    background:var(--accent);
+    box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+    flex:none;
+  }
+  .brand .tag{ font-size:12.5px; color:var(--text-muted); }
+
+  nav.tabs{ display:flex; flex-direction:column; gap:2px; }
+  nav.tabs button{
+    all:unset;
+    cursor:pointer;
+    display:flex;
+    align-items:baseline;
+    gap:10px;
+    padding:9px 10px;
+    border-radius:8px;
+    color:var(--text-muted);
+    font-size:13.5px;
+    transition:background .12s ease, color .12s ease;
+  }
+  nav.tabs button .num{
+    font-family:ui-monospace, monospace;
+    font-size:11px;
+    color:var(--text-muted);
+    opacity:.7;
+    min-width:20px;
+  }
+  nav.tabs button:hover{ background:var(--surface-2); color:var(--text); }
+  nav.tabs button.active{
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color:var(--text);
+    font-weight:600;
+  }
+  nav.tabs button.active .num{ color:var(--accent-strong); opacity:1; }
+
+  .sidebar-footer{
+    margin-top:auto;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    padding-top:14px;
+    border-top:1px solid var(--border);
+  }
+  .theme-toggle{
+    all:unset;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:8px 10px;
+    border:1px solid var(--border);
+    border-radius:8px;
+    font-size:12.5px;
+    color:var(--text-muted);
+  }
+  .theme-toggle:hover{ color:var(--text); border-color:var(--accent); }
+  .sidebar-footer .links{ font-size:12px; color:var(--text-muted); display:flex; flex-direction:column; gap:4px; }
+
+  /* ---------- Main content ---------- */
+  main{ padding:40px 48px 80px; max-width:1080px; }
+  @media (max-width:640px){ main{ padding:28px 20px 60px; } }
+
+  .tab-panel{ display:none; animation:fade .25s ease; }
+  .tab-panel.active{ display:block; }
+  @keyframes fade{ from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:translateY(0);} }
+
+  .eyebrow{
+    text-transform:uppercase;
+    letter-spacing:.09em;
+    font-size:11.5px;
+    color:var(--accent-strong);
+    font-weight:600;
+    font-family:ui-monospace, monospace;
+  }
+  .tab-panel h1{ font-size:28px; margin:6px 0 8px; }
+  .tab-panel > .lede{ font-size:15.5px; color:var(--text-muted); max-width:70ch; margin-bottom:28px; }
+  .tab-panel h2{ font-size:19px; margin:36px 0 12px; padding-top:4px; }
+  .tab-panel h2:first-of-type{ margin-top:8px; }
+  .tab-panel h3{ font-size:15.5px; margin:22px 0 8px; color:var(--text); }
+  .tab-panel p{ max-width:72ch; color:var(--text); font-size:14.5px; }
+  .tab-panel ul, .tab-panel ol{ max-width:72ch; font-size:14.5px; padding-left:22px; }
+  .tab-panel li{ margin:5px 0; }
+  .tab-panel strong{ color:var(--text); }
+
+  /* stat tiles */
+  .stats{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:20px 0 32px; }
+  .stat{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:10px;
+    padding:14px 16px;
+  }
+  .stat .n{ font-family:ui-monospace,monospace; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .stat .l{ font-size:12px; color:var(--text-muted); margin-top:2px; }
+
+  /* chips */
+  .chips{ display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 28px; }
+  .chip{
+    display:inline-flex; align-items:center; gap:6px;
+    background:var(--surface-2); border:1px solid var(--border);
+    border-radius:999px; padding:5px 12px; font-size:12.5px; font-family:ui-monospace,monospace;
+    color:var(--text);
+  }
+
+  /* cards / roadmap grid on overview */
+  .roadmap{ display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:14px; margin:20px 0 8px; }
+  .roadmap-card{
+    all:unset;
+    cursor:pointer;
+    display:block;
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:12px;
+    padding:16px 18px;
+    transition:border-color .12s ease, transform .12s ease;
+  }
+  .roadmap-card:hover{ border-color:var(--accent); transform:translateY(-2px); }
+  .roadmap-card .num{ font-family:ui-monospace,monospace; font-size:11px; color:var(--accent-strong); }
+  .roadmap-card h4{ margin:6px 0 4px; font-size:14.5px; }
+  .roadmap-card p{ margin:0; font-size:12.8px; color:var(--text-muted); }
+
+  /* tables */
+  .table-wrap{ overflow-x:auto; margin:14px 0 26px; border:1px solid var(--border); border-radius:10px; }
+  table{ border-collapse:collapse; width:100%; font-size:13.5px; min-width:480px; }
+  thead th{
+    text-align:left; background:var(--surface-2); color:var(--text-muted);
+    font-family:ui-monospace,monospace; font-weight:600; font-size:11.5px;
+    text-transform:uppercase; letter-spacing:.04em;
+    padding:10px 14px; border-bottom:1px solid var(--border);
+  }
+  tbody td{ padding:10px 14px; border-bottom:1px solid var(--border); vertical-align:top; }
+  tbody tr:last-child td{ border-bottom:none; }
+  tbody td code{ background:var(--code-bg); padding:1px 6px; border-radius:5px; font-size:12.5px; }
+  td.verb{ font-family:ui-monospace,monospace; font-weight:600; }
+  .v-get{ color:var(--success); }
+  .v-post{ color:var(--accent-strong); }
+  .v-patch{ color:var(--warning); }
+  .v-delete{ color:var(--danger); }
+
+  /* diagram frame */
+  .diagram{
+    background:var(--diagram-bg);
+    border:1px solid var(--diagram-border);
+    border-radius:12px;
+    padding:20px;
+    margin:16px 0 30px;
+    overflow-x:auto;
+    box-shadow:var(--shadow);
+  }
+  .diagram .mermaid{ display:flex; justify-content:center; min-width:560px; }
+  .diagram-caption{ font-size:12px; color:var(--text-muted); margin:-20px 0 30px; }
+
+  /* callouts */
+  .callout{
+    border-left:3px solid var(--accent);
+    background:var(--surface);
+    border-radius:0 10px 10px 0;
+    padding:12px 16px;
+    margin:16px 0 26px;
+    font-size:14px;
+    max-width:72ch;
+  }
+  .callout.warn{ border-left-color:var(--warning); }
+  .callout strong{ color:var(--text); }
+
+  /* decision cards */
+  .decision{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:12px;
+    padding:18px 20px;
+    margin:0 0 18px;
+  }
+  .decision h3{ margin:0 0 4px; font-size:15px; }
+  .decision .chosen{
+    font-size:12.5px; color:var(--accent-strong); font-family:ui-monospace,monospace;
+    margin-bottom:8px;
+  }
+  .decision p{ font-size:13.8px; margin:8px 0 0; }
+  .tradeoff-grid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px; }
+  @media (max-width:640px){ .tradeoff-grid{ grid-template-columns:1fr; } }
+  .tradeoff-grid .pro, .tradeoff-grid .con{ font-size:13px; padding:10px 12px; border-radius:8px; }
+  .tradeoff-grid .pro{ background:color-mix(in srgb, var(--success) 12%, transparent); }
+  .tradeoff-grid .con{ background:color-mix(in srgb, var(--danger) 10%, transparent); }
+  .tradeoff-grid .label{ font-family:ui-monospace,monospace; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; opacity:.75; display:block; margin-bottom:4px; }
+
+  footer.page-footer{
+    margin-top:60px; padding-top:20px; border-top:1px solid var(--border);
+    font-size:12px; color:var(--text-muted);
+  }
+
+  /* mobile nav toggle */
+  .mobile-bar{ display:none; }
+  @media (max-width:900px){
+    .mobile-bar{
+      display:flex; align-items:center; justify-content:space-between;
+      padding:14px 16px; background:var(--surface); border-bottom:1px solid var(--border);
+    }
+    .mobile-bar button{ all:unset; cursor:pointer; color:var(--text); font-family:ui-monospace,monospace; font-size:13px; border:1px solid var(--border); padding:6px 10px; border-radius:8px; }
+    .sidebar{ display:none; }
+    .sidebar.open{ display:flex; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="mobile-bar">
+    <span class="mark mono" style="font-weight:700;">Document-Rag Guide</span>
+    <button id="navToggle">Menu ☰</button>
+  </div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="mark"><span class="dot"></span> Document-Rag</span>
+      <span class="tag">Architecture guide &amp; roadmap</span>
+    </div>
+    <nav class="tabs" id="tabNav">
+      <button data-tab="overview" class="active"><span class="num">00</span> Overview</button>
+      <button data-tab="system"><span class="num">01</span> System Architecture</button>
+      <button data-tab="domain"><span class="num">02</span> Domain Model</button>
+      <button data-tab="api"><span class="num">03</span> API Reference</button>
+      <button data-tab="ingestion"><span class="num">04</span> Ingestion Pipeline</button>
+      <button data-tab="rag"><span class="num">05</span> RAG Query Pipeline</button>
+      <button data-tab="infra"><span class="num">06</span> Persistence &amp; Infra</button>
+      <button data-tab="decisions"><span class="num">07</span> Design Decisions</button>
+      <button data-tab="frontend"><span class="num">08</span> Frontend</button>
+    </nav>
+    <div class="sidebar-footer">
+      <button class="theme-toggle" id="themeToggle"><span>Theme</span><span id="themeLabel">Auto</span></button>
+      <div class="links">
+        <span>Source docs: <code class="mono">/Documentation/*.md</code></span>
+        <span>Repo root: <code class="mono">README.md</code></span>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+
+    <!-- ============ 00 OVERVIEW ============ -->
+    <section class="tab-panel active" id="tab-overview">
+      <span class="eyebrow">Start here</span>
+      <h1>Document-Rag, at a glance</h1>
+      <p class="lede">
+        A local, single-user document RAG app: upload PDFs, Word docs, Markdown, or text;
+        ask questions in a chat UI; get answers grounded in your documents with sources
+        cited — or an honest "I don't know" when nothing relevant is found. Everything
+        runs locally — Postgres + pgvector for storage and vector search, Ollama for
+        embeddings and chat. No cloud dependency, no API keys.
+      </p>
+
+      <div class="stats">
+        <div class="stat"><div class="n">2</div><div class="l">.NET assemblies</div></div>
+        <div class="stat"><div class="n">14</div><div class="l">HTTP endpoints</div></div>
+        <div class="stat"><div class="n">4</div><div class="l">domain entities</div></div>
+        <div class="stat"><div class="n">768</div><div class="l">embedding dimensions</div></div>
+        <div class="stat"><div class="n">5</div><div class="l">frontend pages</div></div>
+      </div>
+
+      <div class="chips">
+        <span class="chip">.NET 10</span>
+        <span class="chip">ASP.NET Core Minimal APIs</span>
+        <span class="chip">EF Core + Npgsql</span>
+        <span class="chip">PostgreSQL 16 + pgvector</span>
+        <span class="chip">Ollama · nomic-embed-text</span>
+        <span class="chip">Ollama · phi4-mini</span>
+        <span class="chip">React 19 + Vite</span>
+        <span class="chip">Tailwind v4 + shadcn/ui</span>
+      </div>
+
+      <h2>How a question becomes an answer</h2>
+      <div class="diagram">
+        <div class="mermaid">
+flowchart LR
+    A[Upload document] --> B[Convert + chunk + embed<br/>background worker]
+    B --> C[(Postgres + pgvector)]
+    Q[Ask a question] --> D[Embed question]
+    D --> E[Vector search<br/>tag pre-filter → chunk search]
+    E --> C
+    C --> F{Relevant chunk found?}
+    F -- no --> G["Answer: not found in documents<br/>(no LLM call)"]
+    F -- yes --> H[Stream grounded answer<br/>with source citations]
+        </div>
+      </div>
+      <p class="diagram-caption">The full version of this diagram, with services named, is in <strong>05 · RAG Query Pipeline</strong>.</p>
+
+      <h2>Roadmap — read in this order</h2>
+      <p>Each card below is one detail tab. Start broad (System Architecture), then drill into whichever slice you need.</p>
+      <div class="roadmap" id="roadmapGrid">
+        <button class="roadmap-card" data-tab="system"><span class="num">01</span><h4>System Architecture</h4><p>Full-stack layout, backend layering, request lifecycle, runtime dependencies.</p></button>
+        <button class="roadmap-card" data-tab="domain"><span class="num">02</span><h4>Domain Model</h4><p>Entities, relationships, ER diagram, schema conventions.</p></button>
+        <button class="roadmap-card" data-tab="api"><span class="num">03</span><h4>API Reference</h4><p>Every HTTP endpoint — verbs, routes, request/response shapes.</p></button>
+        <button class="roadmap-card" data-tab="ingestion"><span class="num">04</span><h4>Ingestion Pipeline</h4><p>Upload → convert → chunk → embed → tag, sync accept + async processing.</p></button>
+        <button class="roadmap-card" data-tab="rag"><span class="num">05</span><h4>RAG Query Pipeline</h4><p>Retrieval, prompt construction, streaming answers, no-context short-circuit.</p></button>
+        <button class="roadmap-card" data-tab="infra"><span class="num">06</span><h4>Persistence &amp; Infra</h4><p>Postgres/pgvector schema, EF migrations, docker-compose, logging, caching.</p></button>
+        <button class="roadmap-card" data-tab="decisions"><span class="num">07</span><h4>Design Decisions</h4><p>Every major trade-off: what was chosen, what was passed over, and why.</p></button>
+        <button class="roadmap-card" data-tab="frontend"><span class="num">08</span><h4>Frontend</h4><p>React/Vite SPA — stack, routes, SSE streaming, upload UX.</p></button>
+      </div>
+
+      <div class="callout">
+        <strong>No hallucination by construction.</strong> When no retrieved chunk clears
+        the relevance threshold, the backend never calls the LLM at all — it returns a
+        canned "not found" answer. See <strong>07 · Design Decisions</strong> for why this
+        is enforced in code rather than only requested via the system prompt.
+      </div>
+    </section>
+
+    <!-- ============ 01 SYSTEM ARCHITECTURE ============ -->
+    <section class="tab-panel" id="tab-system">
+      <span class="eyebrow">01 · Foundation</span>
+      <h1>System Architecture</h1>
+      <p class="lede">The full-stack shape of the app, how the backend is layered, what happens on every request, and what infrastructure it depends on.</p>
+
+      <h2>Full-stack layout</h2>
+      <div class="diagram"><div class="mermaid">
+flowchart LR
+    Browser["Browser<br/>React SPA (Vite dev server, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
+    API --> SVC["Document-Rag.Services<br/>domain + business logic"]
+    SVC --> DB[(Postgres + pgvector)]
+    SVC --> Ollama[Ollama<br/>embeddings + chat]
+      </div></div>
+      <p>The frontend (<code>src/Frontend/document-rag-ui</code>) is a separate Vite/React project, not part of the .NET solution. It calls the API through a dev-server proxy (<code>/api/*</code> → <code>http://localhost:5240</code>, prefix stripped).</p>
+
+      <h2>Backend project layout</h2>
+      <p>Two .NET assemblies, no separate Domain/Infrastructure projects:</p>
+      <div class="diagram"><div class="mermaid">
+flowchart LR
+    subgraph API["Document-Rag.Api  (ASP.NET Core minimal API host)"]
+        Prog[Program.cs]
+        Cfg["Configurations/*<br/>startup wiring"]
+        End["Endpoints/*<br/>route mapping"]
+        Mid[Middlewares/*]
+        Dto[Dtos/*]
+    end
+    subgraph SVC["Document-Rag.Services  (class library)"]
+        Models["Models/*<br/>entities"]
+        Infra["Infrastructure/*<br/>AppDbContext, EF configs, migrations"]
+        Services["Services/*<br/>ingestion, chunking, RAG, chat, session"]
+        BG["BackgroundServices/*<br/>DocumentProcessingWorker"]
+        Log["Logging/*<br/>Serilog broadcast sink"]
+        Opt["Options/*<br/>strongly-typed config"]
+    end
+    API -->|references| SVC
+      </div></div>
+      <p><code>Document-Rag.Api</code> is deliberately thin — routing and DI wiring only, no business logic. Everything that touches the database, an LLM, or the filesystem lives in <code>Document-Rag.Services</code>.</p>
+      <div class="callout">
+        There used to be a third project, <strong>Document-Rag.Migrator</strong> (a console
+        app running raw <code>.sql</code> scripts). It's been removed and replaced by
+        standard EF Core Migrations — see <strong>06 · Persistence &amp; Infra</strong>.
+      </div>
+
+      <h2>Request lifecycle</h2>
+      <div class="diagram"><div class="mermaid">
+flowchart TD
+    Req[HTTP request] --> Ex[ExceptionHandlingMiddleware]
+    Ex --> RL[RequestLoggingMiddleware]
+    RL --> Cors[CORS]
+    Cors --> Route{Endpoint}
+    Route -->|/documents| DocEp[DocumentEndpoints]
+    Route -->|/sessions| SessEp[SessionEndpoints]
+    Route -->|/health| HealthEp[HealthEndpoints]
+    Route -->|/logs| LogEp[LogEndpoints]
+    DocEp --> DocSvc[Services layer]
+    SessEp --> DocSvc
+    HealthEp --> DocSvc
+    DocSvc --> DB[(Postgres + pgvector)]
+    DocSvc --> Ollama2[Ollama<br/>embeddings + chat]
+      </div></div>
+      <p>Startup order in <code>Program.cs</code>: configure Serilog → register services (<code>AddApiServices</code>) → build app → run EF migrations if <code>MigrateDbOnStart</code> is true → wire middleware pipeline → map endpoints → run.</p>
+
+      <h2>Runtime dependencies</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Dependency</th><th>Role</th><th>Where it runs</th></tr></thead>
+        <tbody>
+          <tr><td>PostgreSQL 16 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
+          <tr><td>Ollama</td><td>Embeddings (<code>nomic-embed-text</code>, 768-dim) + chat (<code>phi4-mini</code>)</td><td>Host machine, <code>localhost:11434</code></td></tr>
+          <tr><td>Local disk</td><td>Uploaded file storage (<code>FileStorageOptions.UploadPath</code>)</td><td>API host filesystem</td></tr>
+          <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server, <code>localhost:5173</code></td></tr>
+        </tbody>
+      </table></div>
+      <p><code>docker-compose.yml</code> only runs Postgres — the API self-migrates its schema on startup and runs directly (<code>dotnet run</code>), not containerized end-to-end. No Redis, no external vector DB, no message broker: session caching is in-process <code>IMemoryCache</code>, and the ingestion queue is an in-process <code>Channel&lt;long&gt;</code>. This is a single-instance app — see <strong>07 · Design Decisions</strong> for the scaling trade-off.</p>
+    </section>
+
+    <!-- ============ 02 DOMAIN MODEL ============ -->
+    <section class="tab-panel" id="tab-domain">
+      <span class="eyebrow">02 · Data</span>
+      <h1>Domain Model</h1>
+      <p class="lede">All entities inherit <code>BaseEntity</code>: <code>Id (long)</code>, <code>CreatedAt</code>, <code>UpdatedAt</code>, auto-stamped in <code>AppDbContext.SaveChanges</code> (<code>CreatedAt</code> is never overwritten on update).</p>
+
+      <div class="diagram"><div class="mermaid">
+erDiagram
+    Document ||--o{ DocumentChunk : "has many (cascade delete)"
+    Session ||--o{ Message : "has many (cascade delete)"
+
+    Document {
+        long Id PK
+        string FileName
+        string StoredPath
+        string ContentHash UK
+        string MarkdownContent
+        jsonb Tags
+        vector768 TagsEmbedding "nullable"
+        string Status
+        string Error "nullable"
+        datetime ProcessedAt "nullable"
+    }
+    DocumentChunk {
+        long Id PK
+        long DocumentId FK
+        int ChunkIndex
+        string Content
+        vector768 Embedding "NOT NULL"
+    }
+    Session {
+        long Id PK
+        string Title
+    }
+    Message {
+        long Id PK
+        long SessionId FK
+        enum Role "user or assistant"
+        string Content
+        int PromptTokens "nullable"
+        int CompletionTokens "nullable"
+    }
+      </div></div>
+
+      <h2>Entities</h2>
+      <ul>
+        <li><strong>Document</strong> — <code>FileName</code>, <code>StoredPath</code>, <code>ContentHash</code> (SHA-256, unique — dedup key), <code>MarkdownContent</code>, <code>Tags</code> (<code>jsonb</code>), <code>TagsEmbedding</code> (nullable centroid for coarse pre-filtering), <code>Status</code>, <code>Error</code>, <code>ProcessedAt</code>.</li>
+        <li><strong>DocumentChunk</strong> — <code>DocumentId</code> FK, <code>ChunkIndex</code>, <code>Content</code>, <code>Embedding</code> (<code>vector(768)</code>, non-null — every chunk always has an embedding by the time it's persisted).</li>
+        <li><strong>DocumentStatus</strong> enum — <code>Pending → Processing → Completed / Failed</code>.</li>
+        <li><strong>Session</strong> — <code>Title</code> (default <code>"New Conversation"</code>).</li>
+        <li><strong>Message</strong> — <code>SessionId</code> FK, <code>Role</code>, <code>Content</code>, <code>PromptTokens</code>, <code>CompletionTokens</code>.</li>
+        <li><strong>MessageRole</strong> enum — <code>User, Assistant</code>, mapped to a <strong>native Postgres enum</strong> <code>rag.message_role</code>, not a string column.</li>
+      </ul>
+
+      <div class="chips">
+        <span class="chip">Pending</span><span class="chip">Processing</span><span class="chip">Completed</span><span class="chip">Failed</span>
+      </div>
+
+      <div class="callout">
+        There is <strong>no relationship between <code>Session</code> and <code>Document</code></strong> —
+        retrieval always searches the entire corpus per query; it is never scoped to a
+        session. Every chat turn re-retrieves fresh context globally.
+      </div>
+
+      <h2>Schema conventions</h2>
+      <ul>
+        <li>Postgres schema: <code>rag</code> (not <code>public</code>).</li>
+        <li>Table names are singular (<code>Document</code>, not <code>Documents</code>).</li>
+        <li><code>Id</code> columns are <code>GENERATED ALWAYS AS IDENTITY</code> — the app can never manually insert an explicit ID.</li>
+        <li>Two HNSW (<code>vector_cosine_ops</code>) indexes: <code>IX_Document_TagsEmbedding</code>, <code>IX_DocumentChunk_Embedding</code>. See <strong>07 · Design Decisions</strong> for why HNSW over IVFFlat.</li>
+        <li>Unique index <code>UX_Document_ContentHash</code> enforces content-hash dedup at the database level, not just in application code.</li>
+      </ul>
+    </section>
+
+    <!-- ============ 03 API REFERENCE ============ -->
+    <section class="tab-panel" id="tab-api">
+      <span class="eyebrow">03 · Contract</span>
+      <h1>API Reference</h1>
+      <p class="lede">All routes are minimal APIs, mapped by <code>Endpoints/*.cs</code> and registered in <code>EndpointConfiguration.MapApiEndpoints()</code>.</p>
+
+      <h2>Documents</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td class="verb v-post">POST</td><td><code>/documents</code></td><td>Upload a file (.pdf/.docx/.txt/.md, 15MB cap). Hashes + stores it, inserts a <code>Pending</code> row, enqueues for background processing. Returns <strong>201</strong>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents</code></td><td>List all documents — summaries with chunk count, tags, status.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents/{id}</code></td><td>Single document detail (includes <code>Error</code>, <code>ProcessedAt</code>) or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents/stats</code></td><td>Ingestion metrics snapshot — rolling success/fail counts and failure ratio.</td></tr>
+          <tr><td class="verb v-delete">DELETE</td><td><code>/documents/{id}</code></td><td>Deletes the document row and its stored file. <strong>204</strong> / <strong>404</strong>.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2>Sessions &amp; chat</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td class="verb v-post">POST</td><td><code>/sessions</code></td><td>Create a new chat session.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions</code></td><td>List session summaries (title, timestamps, message count, last assistant preview).</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}</code></td><td>Full session detail with all messages, or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-patch">PATCH</td><td><code>/sessions/{id}</code></td><td>Rename a session (title 1–200 chars).</td></tr>
+          <tr><td class="verb v-delete">DELETE</td><td><code>/sessions/{id}</code></td><td>Delete a session (cascades its messages).</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}/messages</code></td><td>List messages for a session, or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/sessions/{id}/messages</code></td><td><strong>The RAG chat endpoint.</strong> Streams the answer via SSE.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>The chat endpoint, in detail</h3>
+      <p><code>POST /sessions/{id}/messages</code> streams Server-Sent Events rather than a single JSON body:</p>
+      <ul>
+        <li>Zero or more <code>{"type":"token","content":"..."}</code> events, one per streamed LLM token.</li>
+        <li>A final event: either <code>{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...}</code> or <code>{"type":"done","noContext":true,"messageId":...}</code> when no chunk cleared the relevance threshold (no LLM call made).</li>
+        <li><strong>404</strong> if the session doesn't exist.</li>
+      </ul>
+
+      <h2>Health</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td class="verb v-get">GET</td><td><code>/health</code></td><td>DB connectivity + Ollama model availability for both embedding and chat models.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Response shape: <code>{ database:{ok,name}, embeddingModel:{ok,name}, chatModel:{ok,name} }</code> — consumed directly by the frontend's Health page (one card per check).</p>
+
+      <h2>Logs</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries — replays the last buffered entries (ring buffer, last 1000), then streams live.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/logs?since=</code></td><td>Polling alternative — entries newer than a sequence cursor, plus the current cursor.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- ============ 04 INGESTION PIPELINE ============ -->
+    <section class="tab-panel" id="tab-ingestion">
+      <span class="eyebrow">04 · Write path</span>
+      <h1>Ingestion Pipeline</h1>
+      <p class="lede">Upload is split into a fast synchronous accept step and a slow asynchronous processing step, decoupled by an in-process queue.</p>
+
+      <div class="diagram"><div class="mermaid">
+flowchart TD
+    A[Client uploads file] --> B["AcceptAsync (sync, on request thread)"]
+    B --> B1[SHA-256 hash file]
+    B1 --> B2{Hash already exists?}
+    B2 -->|yes| B3[409 Duplicate]
+    B2 -->|no| B4[Save bytes to disk]
+    B4 --> B5[(Insert Document row<br/>Status = Pending)]
+    B5 --> C["Enqueue doc id<br/>DocumentQueue (Channel&lt;long&gt;)"]
+    C --> D["DocumentProcessingWorker<br/>(BackgroundService, single reader)"]
+    D --> E[ProcessAsync]
+    E --> F["DocumentConverterService<br/>pdf / docx / txt / md → markdown"]
+    F --> G["ChunkingService<br/>header split → sentence split →<br/>greedy pack → merge small → 1-sentence overlap"]
+    G --> H["Embed each chunk<br/>(batched x5, nomic-embed-text)"]
+    H --> I[(Save DocumentChunk rows)]
+    E --> J["TagGenerationService (best-effort)<br/>LLM → 5-10 tags → embed → average = centroid"]
+    J --> K[(Document.Tags jsonb<br/>Document.TagsEmbedding vector768)]
+    E --> L[(Document.Status = Completed / Failed)]
+      </div></div>
+
+      <h2>Accept step — synchronous, on the request thread</h2>
+      <ol>
+        <li>Reject unsupported extensions and files over 15MB before touching disk.</li>
+        <li>Hash the file (SHA-256); reject if the hash already exists — dedup by content, enforced both in code and a unique DB index.</li>
+        <li>If a document with the same <em>filename</em> (different content) exists, it's replaced.</li>
+        <li>Save the file to disk, path <code>{hash}_{sanitizedName}</code>.</li>
+        <li>Insert the <code>Document</code> row as <code>Pending</code> and return immediately — the client gets a fast <strong>201</strong> without waiting for conversion/chunking/embedding.</li>
+      </ol>
+
+      <h2>Processing step — off the request thread, one document at a time</h2>
+      <ul>
+        <li><strong>Convert</strong> — dispatches by extension to <code>PdfConverter</code> (PdfPig), <code>DocxConverter</code> (OpenXml, maps headings to <code>#</code>/<code>##</code>/<code>###</code>), <code>PlainTextConverter</code>, or <code>MarkdownConverter</code> (pass-through). Failures are recorded on the document (<code>Status=Failed</code>, <code>Error</code> set) rather than crashing the worker.</li>
+        <li><strong>Chunk</strong> — pure string processing, zero embedding calls: split by markdown header, then sentence, greedily pack to <code>MaxChunkChars</code>, merge undersized chunks, 1-sentence overlap between consecutive chunks.</li>
+        <li><strong>Embed</strong> — batches of 5 via <code>nomic-embed-text</code> (768-dim), saved as <code>DocumentChunk</code> rows.</li>
+        <li><strong>Tag</strong> (best-effort — failure here doesn't fail the document) — the chat LLM proposes 5–10 tags from the first 2000 characters; each tag is embedded and averaged into a centroid stored on <code>TagsEmbedding</code>, powering the coarse pre-filter at query time.</li>
+        <li><strong>Finalize</strong> — <code>Status = Completed</code>, or <code>Failed</code> with <code>Error</code> populated.</li>
+      </ul>
+
+      <h2>Crash recovery &amp; metrics</h2>
+      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>.</p>
+    </section>
+
+    <!-- ============ 05 RAG QUERY PIPELINE ============ -->
+    <section class="tab-panel" id="tab-rag">
+      <span class="eyebrow">05 · Read path</span>
+      <h1>RAG Query Pipeline</h1>
+      <p class="lede">How a question turns into a grounded, streamed answer — services involved, control flow, and the retrieval mechanics underneath.</p>
+
+      <div class="table-wrap"><table>
+        <thead><tr><th>Service</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>ChatService</code></td><td>Orchestrates one full turn end-to-end (<code>StreamAnswerAsync</code>)</td></tr>
+          <tr><td><code>VectorSearchService</code></td><td>Two-stage retrieval: document-level tag pre-filter, then chunk-level search</td></tr>
+          <tr><td><code>PromptBuilder</code></td><td>Filters chunks by relevance threshold, renders context + confidence framing, holds static system instructions</td></tr>
+          <tr><td><code>SessionService</code> / <code>ISessionCache</code></td><td>Persists messages, caches the session entity and its message list</td></tr>
+        </tbody>
+      </table></div>
+
+      <div class="diagram"><div class="mermaid">
+sequenceDiagram
+    participant U as Client (SSE)
+    participant CS as ChatService
+    participant EG as OllamaEmbeddingGenerator
+    participant VS as VectorSearchService
+    participant PG as Postgres + pgvector
+    participant PB as PromptBuilder
+    participant AI as AIAgent (MAF) / Ollama phi4-mini
+
+    U->>CS: POST /sessions/{id}/messages
+    CS->>PG: persist raw user message
+    CS->>EG: embed(question)
+    EG-->>CS: query vector (768-d)
+    CS->>VS: SearchAsync(queryVector)
+    VS->>PG: tag pre-filter (coarse, top 10 docs)
+    VS->>PG: chunk search scoped to candidates (top K=5)
+    VS-->>CS: ChunkSearchResult[]
+    CS->>PB: BuildTurnContext(chunks)
+    alt no chunk clears RelevanceThreshold
+        PB-->>CS: null
+        CS->>PG: persist canned "not found" answer
+        CS-->>U: done event, noContext=true (no LLM call)
+    else at least one chunk survives
+        PB-->>CS: rendered context + confidence framing
+        CS->>CS: rebuild trimmed history from Messages table
+        CS->>AI: RunStreamingAsync(history + question + context)
+        AI-->>CS: streamed tokens
+        CS-->>U: token events (SSE), forwarded live
+        CS->>PG: persist full assembled answer + token usage
+    end
+      </div></div>
+
+      <h2>Chunking &amp; embedding, briefly</h2>
+      <p>Embeddings come from <code>nomic-embed-text</code> via Ollama (768 dimensions, matching the <code>vector(768)</code> Postgres columns) at three call sites: per chunk at ingestion (batched ×5), per question at query time, and per document as a tag centroid used for the coarse pre-filter below.</p>
+      <div class="callout warn">
+        <strong>Cosine distance, not similarity</strong> is what's stored and thresholded
+        throughout this pipeline: it ranges 0 (identical) → 2 (opposite), lower is better —
+        every threshold below is a ceiling ("keep anything under X"), the opposite intuition
+        from a similarity score.
+      </div>
+
+      <h2>Why this matters architecturally</h2>
+      <ul>
+        <li><strong>The "no context" path never calls the LLM.</strong> Enforced in code, not just requested via the system prompt — the model is architecturally incapable of hallucinating an answer when retrieval comes up empty.</li>
+        <li><strong>Conversation history lives only in the <code>Messages</code> table.</strong> No persisted agent/thread object — every turn creates a fresh agent session and replays a character-budget-trimmed slice of prior messages. Retrieved chunks are appended only to the current turn's prompt, never written back into history.</li>
+        <li><strong>Retrieval is global, not session-scoped.</strong> A question in any conversation searches the entire document corpus; sessions only group the transcript.</li>
+      </ul>
+
+      <h2>RagOptions — query-time tuning knobs</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Option</th><th>Default</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>TopK</code></td><td class="mono">5</td><td>Chunks returned by the fine-grained search</td></tr>
+          <tr><td><code>TagMatchThreshold</code></td><td class="mono">0.3</td><td>Cosine-distance ceiling for the coarse document pre-filter</td></tr>
+          <tr><td><code>RelevanceThreshold</code></td><td class="mono">0.5</td><td>Cosine-distance ceiling below which a chunk may be used</td></tr>
+          <tr><td><code>MaxHistoryTokens</code></td><td class="mono">3500</td><td>Rough (chars/4) budget for replayed conversation history</td></tr>
+          <tr><td><code>ReservedAnswerTokens</code></td><td class="mono">1024</td><td>Reserved output budget, pinned as <code>MaxOutputTokens</code></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <!-- ============ 06 PERSISTENCE & INFRA ============ -->
+    <section class="tab-panel" id="tab-infra">
+      <span class="eyebrow">06 · Foundation</span>
+      <h1>Persistence &amp; Infrastructure</h1>
+      <p class="lede">The datastore, migrations, containerization, logging, and caching that hold the app up.</p>
+
+      <h2>Database</h2>
+      <p>Single PostgreSQL instance, schema <code>rag</code>, with the <code>pgvector</code> extension for similarity search. <code>AppDbContext</code> also registers a <strong>native Postgres enum</strong> <code>rag.message_role</code> (<code>user</code>, <code>assistant</code>) rather than a string/int column — invalid values are impossible at the database layer, not just the application layer.</p>
+
+      <h2>Migrations</h2>
+      <p>Standard <strong>EF Core Migrations</strong> (<code>Document-Rag.Services/Infrastructure/Migrations/</code>):</p>
+      <ul>
+        <li><code>InitialCreate</code> — schema <code>rag</code>, the <code>message_role</code> enum, all 4 tables, all indexes (including both HNSW vector indexes) and foreign keys.</li>
+        <li><code>AddMessageTokenCounts</code> — adds nullable <code>PromptTokens</code>/<code>CompletionTokens</code> to <code>Message</code>.</li>
+      </ul>
+      <p>Migrations run automatically at API startup (<code>DatabaseConfiguration.MigrateDatabaseAsync</code>, gated by <code>MigrateDbOnStart: true</code>). An <code>AppDbContextFactory</code> lets <code>dotnet ef</code> tooling construct the context without full DI, for generating new migrations locally.</p>
+      <div class="callout">This replaced an earlier hand-rolled console app (<strong>Document-Rag.Migrator</strong>) that ran raw <code>.sql</code> scripts. See <strong>07 · Design Decisions</strong>.</div>
+
+      <h2>docker-compose.yml</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Service</th><th>Image</th><th>Notes</th></tr></thead>
+        <tbody>
+          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432, healthcheck via <code>pg_isready</code>.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). There is no API container and no reverse proxy — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
+
+      <h2>Logging</h2>
+      <ul>
+        <li><code>LogBroadcaster</code> (singleton) — bounded ring buffer (last 1000 entries) + a map of live SSE subscribers (each bounded at 256, drop-oldest), monotonic sequence numbers.</li>
+        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired alongside console and rolling-daily-file sinks, republishing every log event into <code>LogBroadcaster</code>.</li>
+        <li>Exposed via <code>GET /logs/stream</code> (SSE, replay-then-live) and <code>GET /logs?since=</code> (cursor polling).</li>
+      </ul>
+      <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer and subscriber set — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
+
+      <h2>Caching</h2>
+      <p><code>ISessionCache</code> (<code>SessionCacheService</code>) wraps <code>IMemoryCache</code> and caches two things per session: the <code>Session</code> entity (<code>session:{id}</code>) and its message list (<code>messages:{id}</code>). Every mutating <code>SessionService</code> operation (create, rename, delete, add message) updates or invalidates both keys. No Redis, no distributed cache.</p>
+    </section>
+
+    <!-- ============ 07 DESIGN DECISIONS ============ -->
+    <section class="tab-panel" id="tab-decisions">
+      <span class="eyebrow">07 · Trade-offs</span>
+      <h1>Design Decisions</h1>
+      <p class="lede">Key architectural choices, why they were made, and what they trade away. Each one names the alternative that was passed over.</p>
+
+      <div class="decision">
+        <h3>Vectors colocated in Postgres vs. a dedicated vector DB</h3>
+        <div class="chosen">CHOSEN → pgvector extension inside the same Postgres instance</div>
+        <p>Alternative considered: a dedicated vector store (Qdrant, Pinecone, Weaviate).</p>
+        <div class="tradeoff-grid">
+          <div class="pro"><span class="label">Pros</span>One connection, one transaction boundary, one backup story. "Closest chunks, but only from documents tagged X" is one SQL query with a join — no cross-system fan-out.</div>
+          <div class="con"><span class="label">Cons</span>Doesn't scale horizontally the way a purpose-built vector service would past a large corpus; HNSW cost lives on the same instance as OLTP-style reads/writes.</div>
+        </div>
+      </div>
+
+      <div class="decision">
+        <h3>HNSW vs. IVFFlat</h3>
+        <div class="chosen">CHOSEN → HNSW (vector_cosine_ops) on both vector columns</div>
+        <p>HNSW needs no training/build step and is queryable immediately after insert — relevant because documents are ingested continuously, not bulk-loaded once. IVFFlat needs a representative sample at build time to pick good cluster centroids; with a cold or growing corpus that means periodic rebuilds or degraded recall. HNSW trades higher per-insert memory/build cost for consistently good recall from the first row onward.</p>
+      </div>
+
+      <div class="decision">
+        <h3>Two-stage retrieval vs. single flat kNN</h3>
+        <div class="chosen">CHOSEN → coarse document-level tag filter (top 10), then fine-grained chunk search scoped to those documents</div>
+        <p>A flat kNN over all chunks can surface a superficially similar chunk from an unrelated document (shared vocabulary, different topic). Filtering by document topic first trades a small amount of recall for a meaningful precision gain — conceptually similar to IVF's cluster-then-search. The pre-filter is a soft aid: if nothing matches at the document level, the search falls through to a global chunk search.</p>
+      </div>
+
+      <div class="decision">
+        <h3>No-context short-circuit as code, not prompt instruction</h3>
+        <div class="chosen">CHOSEN → PromptBuilder returns null when no chunk clears RelevanceThreshold; ChatService skips the LLM call entirely</div>
+        <p>An LLM instructed via system prompt to "say you don't know" can still be talked out of it under certain phrasings. Making this a code path rather than a prompt request means the failure mode (hallucinating from outside knowledge) is architecturally impossible when retrieval comes up empty — at the cost of a less "conversational" refusal (a canned message, not a generated one).</p>
+      </div>
+
+      <div class="decision">
+        <h3>Conversation history: message-table replay vs. persisted agent thread</h3>
+        <div class="chosen">CHOSEN → fresh AgentSession per turn, history manually replayed from the Messages table</div>
+        <p>Originally planned differently — persisting a Microsoft Agent Framework <code>AgentThread</code> per session — but a smoke test surfaced a framework limitation, and manual replay was adopted instead. Consequence: the <code>Messages</code> table is the single source of truth for conversation state, with no separate framework-managed state to keep in sync. Cost: history is reconstructed and token-budgeted on every turn instead of being restored cheaply.</p>
+      </div>
+
+      <div class="decision">
+        <h3>RAG context per-turn, never persisted into history</h3>
+        <div class="chosen">CHOSEN → retrieved chunks appended only to the current prompt; persisted Message.Content is always the raw user question</div>
+        <p>Keeps the stored transcript meaningful on its own and guarantees each turn re-retrieves fresh context rather than accumulating increasingly stale chunks as the conversation grows.</p>
+      </div>
+
+      <div class="decision">
+        <h3>In-process caching vs. Redis</h3>
+        <div class="chosen">CHOSEN → IMemoryCache-backed ISessionCache, no distributed cache</div>
+        <p>For a single-instance, single-user local app, a distributed cache buys nothing but an extra moving part. If this app ever needs to run as more than one instance, this — along with the in-process log broadcaster and ingestion queue — is the first thing that would need to move to shared infrastructure.</p>
+      </div>
+
+      <div class="decision">
+        <h3>Ingestion: sync accept + async processing vs. fully synchronous upload</h3>
+        <div class="chosen">CHOSEN → hash/dedup/save/insert-as-Pending synchronously; conversion/chunking/embedding/tagging happens later via a background worker</div>
+        <p>A fully synchronous upload would tie up the request thread for as long as the LLM/embedding calls take. The async split makes upload latency near-constant and lets the worker recover in-flight work after a crash. Trade-off: the client must poll to learn when a document becomes searchable — no push notification today.</p>
+      </div>
+
+      <div class="decision">
+        <h3>Migrations: EF Core vs. hand-rolled SQL</h3>
+        <div class="chosen">CHOSEN → standard EF Core Migrations, replacing the earlier Document-Rag.Migrator console app</div>
+        <p>The hand-rolled approach required a separate project, a bespoke runner, and manually keeping SQL in sync with entity configurations. EF Migrations generate from the same <code>AppDbContext</code> the app already uses, so schema and ORM mapping can't drift apart — at the cost of less hand-tunable generated SQL (relevant mainly for the two HNSW index definitions).</p>
+      </div>
+
+      <div class="decision">
+        <h3>Chat and embedding models: Ollama-only, via Microsoft.Extensions.AI</h3>
+        <div class="chosen">CHOSEN → IEmbeddingGenerator / IChatClient abstractions, backed today only by Microsoft.Extensions.AI.Ollama</div>
+        <p>Keeps provider swap-out plausible without touching call sites, even though no other provider is wired up. The real hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> Postgres columns. Swapping the embedding model later is a migration, not a config change.</p>
+      </div>
+    </section>
+
+    <!-- ============ 08 FRONTEND ============ -->
+    <section class="tab-panel" id="tab-frontend">
+      <span class="eyebrow">08 · Client</span>
+      <h1>Frontend</h1>
+      <p class="lede"><code>src/Frontend/document-rag-ui</code> — a separate Vite/React project, the UI for chatting with documents, managing uploads, and observing the backend (logs, health).</p>
+
+      <div class="chips">
+        <span class="chip">React 19</span>
+        <span class="chip">react-router v8</span>
+        <span class="chip">Vite 8</span>
+        <span class="chip">React Compiler</span>
+        <span class="chip">Tailwind v4</span>
+        <span class="chip">shadcn/ui</span>
+        <span class="chip">react-dropzone</span>
+        <span class="chip">react-markdown</span>
+      </div>
+
+      <h2>Stack notes</h2>
+      <ul>
+        <li><strong>Vite 8</strong> with the React Compiler enabled — no manual <code>useMemo</code>/<code>useCallback</code> idiom required for this codebase's components.</li>
+        <li><strong>Tailwind v4</strong> + <strong>shadcn/ui</strong> — components are copied-in, editable source files (not an installed dependency), the standard shadcn/ui approach.</li>
+        <li>No state-management library — local component/hook state only. Matches the app's scope: a handful of pages, no complex shared client state.</li>
+      </ul>
+
+      <h2>Routes</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Route</th><th>Page</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">/</td><td>ChatPage</td><td>New / default chat</td></tr>
+          <tr><td class="mono">/chat/:sessionId</td><td>ChatPage</td><td>A specific conversation</td></tr>
+          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, delete documents</td></tr>
+          <tr><td class="mono">/logs</td><td>LogsPage</td><td>Live backend log stream</td></tr>
+          <tr><td class="mono">/health</td><td>HealthPage</td><td>DB / embedding model / chat model status</td></tr>
+        </tbody>
+      </table></div>
+
+      <h2>Layout</h2>
+      <div class="diagram"><div class="mermaid">
+flowchart TD
+    RootLayout --> Header["Header: brand, nav links, dark-mode toggle, mobile menu"]
+    RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
+    RootLayout --> Outlet["Router outlet → current page"]
+    Sidebar -->|"useSessions, lifted to RootLayout"| Outlet
+      </div></div>
+      <p><code>useSessions</code> (session list state — select/rename/delete) lives at the <code>RootLayout</code> level, above the router outlet, and is threaded down into <code>Sidebar</code> — this is why renaming or deleting a session from the sidebar is reflected immediately regardless of which page is open.</p>
+
+      <h2>Talking to the backend</h2>
+      <ul>
+        <li><code>vite.config.ts</code> proxies <code>/api/*</code> to <code>http://localhost:5240</code>, stripping the prefix — no CORS workarounds, no hardcoded absolute backend URL.</li>
+        <li>Most services go through a shared <code>http()</code> helper in <code>services/http.ts</code>.</li>
+        <li><code>messageService.ts</code>'s <code>send()</code> is the exception: it can't use <code>EventSource</code> (GET-only), so it issues a raw <code>fetch(POST ...)</code> and manually reads the <code>text/event-stream</code> body — splitting on double-newline, stripping the <code>data:</code> prefix, JSON-parsing each event as it arrives.</li>
+      </ul>
+
+      <h2>Chat streaming UX</h2>
+      <ol>
+        <li>On send, the user's message and an empty placeholder assistant message are appended optimistically (negative local IDs), before the server responds.</li>
+        <li>The <code>onToken</code> callback appends streamed text to that placeholder as tokens arrive — an empty assistant bubble renders as a 3-dot typing indicator, then switches to markdown rendering once content exists.</li>
+        <li><code>onDone</code> replaces the placeholder's local ID with the real server <code>messageId</code> and attaches token counts, shown as a small footer on the bubble.</li>
+      </ol>
+
+      <h2>Documents UX</h2>
+      <p><code>DocumentsPage</code> tracks in-flight upload progress alongside the persisted document list — in-progress uploads (name + progress bar) render above completed documents (tag badges, hover-reveal delete). This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
+
+      <footer class="page-footer">
+        Generated from <code>Documentation/*.md</code> — the markdown files remain the
+        source of truth; update them first, then regenerate this page.
+      </footer>
+    </section>
+
+  </main>
+</div>
+
+<script src="vendor/mermaid.min.js"></script>
+<script>
+  mermaid.initialize({
+    startOnLoad:false,
+    theme:'base',
+    securityLevel:'loose',
+    fontFamily:'ui-monospace, monospace',
+    themeVariables:{
+      primaryColor:'#e0e7ff',
+      primaryTextColor:'#1a1d24',
+      primaryBorderColor:'#7c8cff',
+      lineColor:'#5b6270',
+      secondaryColor:'#f7f8fa',
+      tertiaryColor:'#ffffff',
+      fontSize:'14px'
+    }
+  });
+
+  async function init(){
+    // Tabs/theme/nav must work even if mermaid fails or the CDN is unreachable —
+    // render diagrams best-effort, on the side, never gating the UI on them.
+    initTabs();
+    initTheme();
+    initMobileNav();
+
+    // Edge/relationship labels measure via getBoundingClientRect, which returns 0
+    // for anything under display:none — force every panel visible while mermaid
+    // renders, then let the .active class resume controlling visibility.
+    const panels = document.querySelectorAll('.tab-panel');
+    panels.forEach(p => { p.style.display = 'block'; });
+
+    const nodes = document.querySelectorAll('.mermaid');
+    for (let i = 0; i < nodes.length; i++){
+      const el = nodes[i];
+      try{
+        await mermaid.run({ nodes: [el] });
+      } catch(err){
+        console.error('Mermaid diagram #' + (i + 1) + ' failed to render:', err);
+        el.closest('.diagram').insertAdjacentHTML('beforeend',
+          '<p style="color:var(--danger);font-family:ui-monospace,monospace;font-size:12px;margin-top:8px;">Diagram failed to render (see console).</p>');
+      }
+    }
+
+    panels.forEach(p => { p.style.display = ''; });
+  }
+
+  function initTabs(){
+    const buttons = document.querySelectorAll('[data-tab]');
+    const panels = document.querySelectorAll('.tab-panel');
+    function activate(tab){
+      panels.forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
+      document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      window.scrollTo({top:0, behavior:'instant'});
+      const sidebar = document.getElementById('sidebar');
+      if (window.innerWidth <= 900) sidebar.classList.remove('open');
+    }
+    buttons.forEach(b => b.addEventListener('click', () => activate(b.dataset.tab)));
+  }
+
+  function initTheme(){
+    const stored = localStorage.getItem('docrag-theme');
+    const label = document.getElementById('themeLabel');
+    function apply(mode){
+      if (mode === 'auto'){ document.documentElement.removeAttribute('data-theme'); label.textContent = 'Auto'; }
+      else { document.documentElement.setAttribute('data-theme', mode); label.textContent = mode === 'dark' ? 'Dark' : 'Light'; }
+    }
+    let mode = stored || 'auto';
+    apply(mode);
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      mode = mode === 'auto' ? 'dark' : mode === 'dark' ? 'light' : 'auto';
+      localStorage.setItem('docrag-theme', mode);
+      apply(mode);
+    });
+  }
+
+  function initMobileNav(){
+    const btn = document.getElementById('navToggle');
+    const sidebar = document.getElementById('sidebar');
+    if (btn) btn.addEventListener('click', () => sidebar.classList.toggle('open'));
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+</script>
+</body>
+</html>

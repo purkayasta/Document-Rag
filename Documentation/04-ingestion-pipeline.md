@@ -1,0 +1,69 @@
+# Ingestion Pipeline
+
+Upload is deliberately split into a fast synchronous accept step and a slow asynchronous
+processing step, decoupled by an in-process queue.
+
+```mermaid
+flowchart TD
+    A[Client uploads file] --> B["AcceptAsync (sync, on request thread)"]
+    B --> B1[SHA-256 hash file]
+    B1 --> B2{Hash already exists?}
+    B2 -->|yes| B3[409 Duplicate]
+    B2 -->|no| B4[Save bytes to disk]
+    B4 --> B5[(Insert Document row<br/>Status = Pending)]
+    B5 --> C["Enqueue doc id<br/>DocumentQueue (Channel&lt;long&gt;)"]
+    C --> D["DocumentProcessingWorker<br/>(BackgroundService, single reader)"]
+    D --> E[ProcessAsync]
+    E --> F["DocumentConverterService<br/>→ pdf/docx/txt/md → markdown text"]
+    F --> G["ChunkingService<br/>header split → sentence split →<br/>greedy pack → merge small → 1-sentence overlap"]
+    G --> H["Embed each chunk<br/>(batched x5, nomic-embed-text)"]
+    H --> I[(Save DocumentChunk rows)]
+    E --> J["TagGenerationService (best-effort)<br/>LLM → 5-10 tags → embed each → average = centroid"]
+    J --> K[(Document.Tags jsonb<br/>Document.TagsEmbedding vector768)]
+    E --> L[(Document.Status = Completed / Failed + Error)]
+```
+
+## Accept step (`DocumentIngestionService.AcceptAsync`)
+
+Runs synchronously on the upload request:
+1. Reject unsupported extensions and files over 15MB before touching disk.
+2. Hash the file (SHA-256) and reject if the hash already exists (dedup by content, not
+   filename) — enforced both in code and by a unique DB index, so a race between two
+   concurrent uploads of the same file still can't produce duplicate rows.
+3. If a document with the *same filename* (different content) exists, it's replaced.
+4. Save the file to disk (`FileStorageService`, path = `{hash}_{sanitizedName}`).
+5. Insert the `Document` row as `Pending` and return immediately — the client gets a fast
+   201 without waiting for conversion/chunking/embedding.
+
+## Processing step (`DocumentProcessingWorker` + `ProcessAsync`)
+
+Runs off the request thread, one document at a time (single-reader channel):
+
+- **Convert** — `DocumentConverterService` dispatches by extension to one of four
+  `IDocumentConverter` implementations: `PdfConverter` (PdfPig), `DocxConverter`
+  (OpenXml, maps heading styles to `#`/`##`/`###`), `PlainTextConverter`,
+  `MarkdownConverter` (pass-through). Conversion failures are wrapped in
+  `DocumentConversionException` and recorded on the document (`Status = Failed`, `Error`
+  set) rather than crashing the worker.
+- **Chunk** — see [`../RAG-PIPELINE-MINDMAP.md`](../RAG-PIPELINE-MINDMAP.md#1-chunking--the-text-splitting-strategy)
+  for the full algorithm; short version: split by markdown headers, then sentences,
+  greedily pack to `MaxChunkChars`, merge undersized chunks, 1-sentence overlap between
+  consecutive chunks. Pure string processing — zero embedding calls.
+- **Embed** — chunks are embedded in batches of 5 (`EmbeddingBatchSize`) via
+  `nomic-embed-text` (768-dim), saved as `DocumentChunk` rows.
+- **Tag** (best-effort, failure here doesn't fail the whole document) —
+  `TagGenerationService` asks the chat LLM for 5–10 tags from the first 2000 characters,
+  embeds each tag, and averages them into a single centroid vector stored on
+  `Document.TagsEmbedding`. This centroid powers the coarse pre-filter at query time (see
+  [05-rag-query-pipeline.md](05-rag-query-pipeline.md)).
+- **Finalize** — `Status = Completed`, or `Failed` with `Error` populated if any required
+  step threw.
+
+## Crash recovery and metrics
+
+- On startup, `DocumentProcessingWorker` re-enqueues any document still `Pending` or
+  `Processing` from a previous run — a process crash mid-ingestion doesn't silently
+  strand a document.
+- `IngestionMetrics` keeps a rolling window of the last 20 outcomes and logs an error if
+  the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM
+  is broken," not per-document alerting. Exposed via `GET /documents/stats`.
