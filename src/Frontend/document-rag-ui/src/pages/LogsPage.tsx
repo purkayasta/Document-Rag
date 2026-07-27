@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { logService, type LogEntry } from "@/services/logService";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
@@ -16,10 +16,9 @@ export function LogsPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [filter, setFilter] = useState<string | null>(null);
   const [sessionFilter, setSessionFilter] = useState<number | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(
-    () => logService.stream((entry) => setLogs((prev) => [...prev.slice(-999), entry])),
+    () => logService.stream((entry) => setLogs((prev) => [entry, ...prev.slice(0, 999)])),
     [],
   );
 
@@ -34,10 +33,6 @@ export function LogsPage() {
   const shown = logs
     .filter((l) => !filter || l.level === filter)
     .filter((l) => sessionFilter == null || l.sessionId === sessionFilter);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [shown.length]);
 
   return (
     <div className="flex h-full flex-col gap-2 p-4">
@@ -84,10 +79,14 @@ export function LogsPage() {
               {l.sessionId != null && (
                 <Badge variant="secondary">{l.sessionName || `Session ${l.sessionId}`}</Badge>
               )}
-              <span className={levelColor[l.level]}>{l.message}</span>
+              <div className="flex min-w-0 flex-col">
+                <span className={levelColor[l.level]}>{l.message}</span>
+                {l.exception && (
+                  <pre className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{l.exception}</pre>
+                )}
+              </div>
             </div>
           ))}
-          <div ref={bottomRef} />
         </div>
       </ScrollArea>
     </div>

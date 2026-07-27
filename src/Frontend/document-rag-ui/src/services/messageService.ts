@@ -1,9 +1,10 @@
-import { http } from "@/services/http";
+import { http, extractErrorMessage } from "@/services/http";
 import type { CitationDto, MessageDto } from "@/types";
 
 export interface ChatEvent {
-  type: "token" | "done";
+  type: "token" | "done" | "error";
   content?: string;
+  message?: string;
   messageId?: number;
   noContext?: boolean;
   promptTokens?: number | null;
@@ -26,7 +27,7 @@ export const messageService = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content }),
     });
-    if (!response.ok || !response.body) throw new Error(await response.text());
+    if (!response.ok || !response.body) throw new Error(await extractErrorMessage(response));
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -45,6 +46,7 @@ export const messageService = {
         const event = JSON.parse(line.slice(6)) as ChatEvent;
         if (event.type === "token" && event.content !== undefined) onToken(event.content);
         if (event.type === "done") onDone(event);
+        if (event.type === "error") throw new Error(event.message ?? "Failed to send message");
       }
     }
   },

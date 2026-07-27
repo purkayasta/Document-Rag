@@ -36,6 +36,11 @@ export function RootLayout() {
     setMobileOpen(false);
   }
 
+  async function handleDeleteSession(id: number) {
+    await deleteSession(id);
+    if (sessionId && Number(sessionId) === id) navigate("/");
+  }
+
   const sidebar = (
     <Sidebar
       sessions={sessions}
@@ -46,7 +51,7 @@ export function RootLayout() {
       onSelectSession={handleSelectSession}
       onNewChat={handleNewChat}
       onRenameSession={renameSession}
-      onDeleteSession={deleteSession}
+      onDeleteSession={handleDeleteSession}
     />
   );
 

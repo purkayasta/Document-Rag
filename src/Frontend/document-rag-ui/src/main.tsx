@@ -10,7 +10,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider defaultTheme="system" storageKey="document-rag-theme">
       <RouterProvider router={router} />
-      <Toaster />
+      <Toaster position="top-right" />
     </ThemeProvider>
   </StrictMode>,
 );

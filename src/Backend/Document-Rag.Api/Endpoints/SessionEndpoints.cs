@@ -66,6 +66,7 @@ public static class SessionEndpoints
             IChatService chat,
             ISessionService sessions,
             HttpResponse response,
+            ILogger<Program> logger,
             CancellationToken cancellationToken) =>
         {
             if (!await sessions.SessionExistsAsync(sessionId, cancellationToken)) return Results.NotFound();
@@ -74,34 +75,42 @@ public static class SessionEndpoints
             response.Headers.CacheControl = "no-cache";
             response.Headers.Connection = "keep-alive";
 
-            await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, cancellationToken))
+            try
             {
-                switch (evt)
+                await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, cancellationToken))
                 {
-                    case ChatToken token:
-                        await WriteEvent(response, new { type = "token", content = token.Content }, cancellationToken);
-                        break;
-                    case ChatCompleted done when done.NoContext:
-                        await WriteEvent(response, new
-                        {
-                            type = "done",
-                            messageId = done.MessageId,
-                            noContext = true,
-                            searchTokens = done.SearchTokens
-                        }, cancellationToken);
-                        break;
-                    case ChatCompleted done:
-                        await WriteEvent(response, new
-                        {
-                            type = "done",
-                            messageId = done.MessageId,
-                            promptTokens = done.PromptTokens,
-                            completionTokens = done.CompletionTokens,
-                            searchTokens = done.SearchTokens,
-                            citations = done.Citations?.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance))
-                        }, cancellationToken);
-                        break;
+                    switch (evt)
+                    {
+                        case ChatToken token:
+                            await WriteEvent(response, new { type = "token", content = token.Content }, cancellationToken);
+                            break;
+                        case ChatCompleted done when done.NoContext:
+                            await WriteEvent(response, new
+                            {
+                                type = "done",
+                                messageId = done.MessageId,
+                                noContext = true,
+                                searchTokens = done.SearchTokens
+                            }, cancellationToken);
+                            break;
+                        case ChatCompleted done:
+                            await WriteEvent(response, new
+                            {
+                                type = "done",
+                                messageId = done.MessageId,
+                                promptTokens = done.PromptTokens,
+                                completionTokens = done.CompletionTokens,
+                                searchTokens = done.SearchTokens,
+                                citations = done.Citations?.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance))
+                            }, cancellationToken);
+                            break;
+                    }
                 }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Streaming chat failed for session {SessionId}", sessionId);
+                await WriteEvent(response, new { type = "error", message = "Failed to generate a response. Please try again." }, cancellationToken);
             }
 
             return Results.Empty;
