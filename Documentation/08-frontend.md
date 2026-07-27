@@ -34,7 +34,7 @@ All routes render inside `RootLayout`:
 
 ```mermaid
 flowchart TD
-    RootLayout --> Header["Header: brand, nav links, dark-mode toggle, mobile menu"]
+    RootLayout --> Header["Header markup (inline in RootLayout.tsx):<br/>brand, nav links, dark-mode toggle, mobile menu"]
     RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
     RootLayout --> Outlet["<Outlet/> → current page"]
     Sidebar -->|useSessions, lifted to RootLayout| Outlet

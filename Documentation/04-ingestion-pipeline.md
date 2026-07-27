@@ -23,13 +23,15 @@ flowchart TD
     E --> L[(Document.Status = Completed / Failed + Error)]
 ```
 
-## Accept step (`DocumentIngestionService.AcceptAsync`)
+## Accept step (`DocumentEndpoints` + `DocumentIngestionService.AcceptAsync`)
 
 Runs synchronously on the upload request:
-1. Reject unsupported extensions and files over 15MB before touching disk.
-2. Hash the file (SHA-256) and reject if the hash already exists (dedup by content, not
-   filename) — enforced both in code and by a unique DB index, so a race between two
-   concurrent uploads of the same file still can't produce duplicate rows.
+1. The endpoint handler (`DocumentEndpoints.cs`) rejects unsupported extensions and files
+   over 15MB before calling into the service, so unusable uploads never reach the
+   ingestion service or touch disk.
+2. `AcceptAsync` hashes the file (SHA-256) and rejects if the hash already exists (dedup by
+   content, not filename) — enforced both in code and by a unique DB index, so a race
+   between two concurrent uploads of the same file still can't produce duplicate rows.
 3. If a document with the *same filename* (different content) exists, it's replaced.
 4. Save the file to disk (`FileStorageService`, path = `{hash}_{sanitizedName}`).
 5. Insert the `Document` row as `Pending` and return immediately — the client gets a fast
@@ -45,10 +47,9 @@ Runs off the request thread, one document at a time (single-reader channel):
   `MarkdownConverter` (pass-through). Conversion failures are wrapped in
   `DocumentConversionException` and recorded on the document (`Status = Failed`, `Error`
   set) rather than crashing the worker.
-- **Chunk** — see [`../RAG-PIPELINE-MINDMAP.md`](../RAG-PIPELINE-MINDMAP.md#1-chunking--the-text-splitting-strategy)
-  for the full algorithm; short version: split by markdown headers, then sentences,
-  greedily pack to `MaxChunkChars`, merge undersized chunks, 1-sentence overlap between
-  consecutive chunks. Pure string processing — zero embedding calls.
+- **Chunk** — split by markdown headers, then sentences, greedily pack to
+  `MaxChunkChars`, merge undersized chunks, 1-sentence overlap between consecutive
+  chunks. Pure string processing — zero embedding calls.
 - **Embed** — chunks are embedded in batches of 5 (`EmbeddingBatchSize`) via
   `nomic-embed-text` (768-dim), saved as `DocumentChunk` rows.
 - **Tag** (best-effort, failure here doesn't fail the whole document) —

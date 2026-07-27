@@ -22,7 +22,8 @@ dev-server proxy (`/api/*` → `http://localhost:5240`, prefix stripped).
 
 ## Backend project layout
 
-Two .NET assemblies, no separate Domain/Infrastructure projects:
+Two .NET assemblies (`src/Backend/Document-Rag.slnx`), no separate Domain/Infrastructure
+projects:
 
 ```mermaid
 flowchart LR

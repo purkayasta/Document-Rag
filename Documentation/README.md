@@ -14,6 +14,8 @@ exists, why it was built that way, and the trade-offs of the choice made.
 | [06-persistence-and-infra.md](06-persistence-and-infra.md) | Postgres/pgvector schema, migrations, docker-compose, logging, caching |
 | [07-design-decisions.md](07-design-decisions.md) | Key design choices, alternatives considered, pros/cons |
 | [08-frontend.md](08-frontend.md) | React/Vite UI: stack, routes, SSE streaming, upload UX |
+| [PROJECT-MEMORY.md](PROJECT-MEMORY.md) | Working notes and conventions not obvious from the code alone |
 
 For a single-page visual guide (overview + tabbed detail, mermaid diagrams), open
-[guide.html](guide.html) in a browser.
+[index.html](index.html) in a browser.
+
