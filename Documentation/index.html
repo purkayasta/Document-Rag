@@ -267,6 +267,21 @@
   .diagram .mermaid{ display:flex; justify-content:center; min-width:560px; }
   .diagram-caption{ font-size:12px; color:var(--text-muted); margin:-20px 0 30px; }
 
+  /* animated "flowing" edges — dash pattern scrolls along each path via
+     stroke-dashoffset; dasharray length is set per-path in JS so the gap
+     scales correctly regardless of edge length */
+  .diagram .mermaid .edgePath path,
+  .diagram .mermaid path.flowchart-link{
+    animation: flow-dash 1s linear infinite;
+  }
+  @keyframes flow-dash{
+    to{ stroke-dashoffset:-16; }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .diagram .mermaid .edgePath path,
+    .diagram .mermaid path.flowchart-link{ animation:none; }
+  }
+
   /* callouts */
   .callout{
     border-left:3px solid var(--accent);
@@ -981,6 +996,13 @@ flowchart TD
           '<p style="color:var(--danger);font-family:ui-monospace,monospace;font-size:12px;margin-top:8px;">Diagram failed to render (see console).</p>');
       }
     }
+
+    document.querySelectorAll('.diagram .mermaid path.flowchart-link, .diagram .mermaid .edgePath path')
+      .forEach(path => {
+        const len = Math.ceil(path.getTotalLength());
+        path.style.strokeDasharray = '8 8';
+        path.style.strokeDashoffset = len % 16;
+      });
 
     panels.forEach(p => { p.style.display = ''; });
   }

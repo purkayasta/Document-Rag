@@ -1,12 +1,41 @@
 # Document-Rag
 
-A local, single-user document RAG (retrieval-augmented generation) app. Upload PDFs,
-Word docs, Markdown, or plain text; ask questions in a chat UI; get answers grounded in
-your documents, with sources cited — or an honest "I don't know" when nothing relevant
-is found, instead of a hallucinated answer.
+<p align="center">
+  <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL + pgvector" />
+  <img src="https://img.shields.io/badge/Ollama-local%20LLM-000000?logo=ollama&logoColor=white" alt="Ollama" />
+  <img src="https://img.shields.io/badge/status-active%20development-yellow" alt="Status" />
+</p>
 
-Everything runs locally: Postgres + pgvector for storage and vector search, Ollama for
-embeddings and chat, no cloud dependency, no API keys.
+<p align="center">
+  A local, single-user document RAG app. Upload PDFs, Word docs, Markdown, or plain text;
+  ask questions in a chat UI; get answers grounded in your documents, with sources cited —
+  or an honest "I don't know" instead of a hallucinated one.
+</p>
+
+<p align="center">
+  Everything runs locally: Postgres + pgvector for storage and vector search, Ollama for
+  embeddings and chat. No cloud dependency, no API keys.
+</p>
+
+## Contents
+
+- [Demo](#demo)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Quick start](#quick-start)
+- [Project structure](#project-structure)
+- [Documentation](#documentation)
+
+## Demo
+
+<p align="center">
+  <img src="Documentation/assets/demo.gif" alt="Document-Rag demo: uploading a document and asking a grounded, cited question" width="800" />
+</p>
+
+<!-- Placeholder — record upload → ingestion → chat with citations, save as Documentation/assets/demo.gif -->
 
 ## Features
 
