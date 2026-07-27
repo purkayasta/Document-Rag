@@ -523,6 +523,8 @@ flowchart TD
 erDiagram
     Document ||--o{ DocumentChunk : "has many (cascade delete)"
     Session ||--o{ Message : "has many (cascade delete)"
+    Message ||--o{ MessageCitation : "has many (cascade delete)"
+    Document |o--o{ MessageCitation : "referenced by (SetNull on delete)"
 
     Document {
         long Id PK
@@ -554,6 +556,14 @@ erDiagram
         string Content
         int PromptTokens "nullable"
         int CompletionTokens "nullable"
+        int SearchTokens "nullable"
+    }
+    MessageCitation {
+        long Id PK
+        long MessageId FK
+        long DocumentId FK "nullable, SetNull on delete"
+        string FileName
+        double Relevance
     }
       </div></div>
 
@@ -563,7 +573,8 @@ erDiagram
         <li><strong>DocumentChunk</strong> — <code>DocumentId</code> FK, <code>ChunkIndex</code>, <code>Content</code>, <code>Embedding</code> (<code>vector(768)</code>, non-null — every chunk always has an embedding by the time it's persisted).</li>
         <li><strong>DocumentStatus</strong> enum — <code>Pending → Processing → Completed / Failed</code>.</li>
         <li><strong>Session</strong> — <code>Title</code> (default <code>"New Conversation"</code>).</li>
-        <li><strong>Message</strong> — <code>SessionId</code> FK, <code>Role</code>, <code>Content</code>, <code>PromptTokens</code>, <code>CompletionTokens</code>.</li>
+        <li><strong>Message</strong> — <code>SessionId</code> FK, <code>Role</code>, <code>Content</code>, <code>PromptTokens</code>, <code>CompletionTokens</code>, <code>SearchTokens</code> (embedding-call usage), <code>Citations</code> (one <code>MessageCitation</code> per source document surfaced in the answer).</li>
+        <li><strong>MessageCitation</strong> — <code>MessageId</code> FK (cascade), <code>DocumentId</code> FK (nullable, <code>SetNull</code> on document delete), <code>FileName</code>, <code>Relevance</code> (<code>1 - cosine distance</code>).</li>
         <li><strong>MessageRole</strong> enum — <code>User, Assistant</code>, mapped to a <strong>native Postgres enum</strong> <code>rag.message_role</code>, not a string column.</li>
       </ul>
 
@@ -598,10 +609,11 @@ erDiagram
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td class="verb v-post">POST</td><td><code>/documents</code></td><td>Upload a file (.pdf/.docx/.txt/.md, 15MB cap). Hashes + stores it, inserts a <code>Pending</code> row, enqueues for background processing. Returns <strong>201</strong>.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/documents</code></td><td>List all documents — summaries with chunk count, tags, status.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents?page=&amp;pageSize=</code></td><td>Paginated documents — summaries with chunk count, tags, status, <code>error</code>. Defaults <code>page=1</code>, <code>pageSize=20</code> (clamped 1–100). Returns <code>PagedResponse&lt;DocumentSummary&gt;</code>.</td></tr>
           <tr><td class="verb v-get">GET</td><td><code>/documents/{id}</code></td><td>Single document detail (includes <code>Error</code>, <code>ProcessedAt</code>) or <strong>404</strong>.</td></tr>
           <tr><td class="verb v-get">GET</td><td><code>/documents/stats</code></td><td>Ingestion metrics snapshot — rolling success/fail counts and failure ratio.</td></tr>
           <tr><td class="verb v-delete">DELETE</td><td><code>/documents/{id}</code></td><td>Deletes the document row and its stored file. <strong>204</strong> / <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/documents/{id}/retry</code></td><td>Re-queues a <code>Failed</code> document — resets to <code>Pending</code>, clears <code>Error</code>, re-enqueues. <strong>204</strong> / <strong>404</strong>.</td></tr>
         </tbody>
       </table></div>
 
@@ -610,11 +622,11 @@ erDiagram
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td class="verb v-post">POST</td><td><code>/sessions</code></td><td>Create a new chat session.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/sessions</code></td><td>List session summaries (title, timestamps, message count, last assistant preview).</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions?page=&amp;pageSize=</code></td><td>Paginated session summaries (title, timestamps, message count, last assistant preview), most recently updated first. Same <code>PagedResponse&lt;T&gt;</code> shape as <code>/documents</code>.</td></tr>
           <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}</code></td><td>Full session detail with all messages, or <strong>404</strong>.</td></tr>
           <tr><td class="verb v-patch">PATCH</td><td><code>/sessions/{id}</code></td><td>Rename a session (title 1–200 chars).</td></tr>
           <tr><td class="verb v-delete">DELETE</td><td><code>/sessions/{id}</code></td><td>Delete a session (cascades its messages).</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}/messages</code></td><td>List messages for a session, or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}/messages</code></td><td>List messages for a session (each includes <code>citations</code>, <code>searchTokens</code>), or <strong>404</strong>.</td></tr>
           <tr><td class="verb v-post">POST</td><td><code>/sessions/{id}/messages</code></td><td><strong>The RAG chat endpoint.</strong> Streams the answer via SSE.</td></tr>
         </tbody>
       </table></div>
@@ -623,8 +635,9 @@ erDiagram
       <p><code>POST /sessions/{id}/messages</code> streams Server-Sent Events rather than a single JSON body:</p>
       <ul>
         <li>Zero or more <code>{"type":"token","content":"..."}</code> events, one per streamed LLM token.</li>
-        <li>A final event: either <code>{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...}</code> or <code>{"type":"done","noContext":true,"messageId":...}</code> when no chunk cleared the relevance threshold (no LLM call made).</li>
+        <li>A final event, either <code>{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...,"searchTokens":...,"citations":[{"documentId":...,"fileName":...,"relevance":...}]}</code> or <code>{"type":"done","noContext":true,"messageId":...,"searchTokens":...}</code> when no chunk cleared the relevance threshold (no LLM call made).</li>
         <li><strong>404</strong> if the session doesn't exist.</li>
+        <li>Cancellable — every endpoint threads the request's <code>CancellationToken</code> down through the service layer, so a client disconnect stops in-flight retrieval/generation.</li>
       </ul>
 
       <h2>Health</h2>
@@ -640,7 +653,7 @@ erDiagram
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries — replays the last buffered entries (ring buffer, last 1000), then streams live.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries (each carries an optional <code>sessionId</code>/<code>sessionName</code> when from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live.</td></tr>
           <tr><td class="verb v-get">GET</td><td><code>/logs?since=</code></td><td>Polling alternative — entries newer than a sequence cursor, plus the current cursor.</td></tr>
         </tbody>
       </table></div>
@@ -670,6 +683,7 @@ flowchart TD
     E --> J["TagGenerationService (best-effort)<br/>LLM → 5-10 tags → embed → average = centroid"]
     J --> K[(Document.Tags jsonb<br/>Document.TagsEmbedding vector768)]
     E --> L[(Document.Status = Completed / Failed)]
+    L -.->|"manual retry (Failed → Pending)"| E
       </div></div>
 
       <h2>Accept step — synchronous, on the request thread</h2>
@@ -683,6 +697,7 @@ flowchart TD
 
       <h2>Processing step — off the request thread, one document at a time</h2>
       <ul>
+        <li><strong>Clear stale chunks</strong> — any existing <code>DocumentChunk</code> rows for the document are deleted before conversion starts, so re-running <code>ProcessAsync</code> (e.g. via retry) never leaves orphaned or duplicate chunks.</li>
         <li><strong>Convert</strong> — dispatches by extension to <code>PdfConverter</code> (PdfPig), <code>DocxConverter</code> (OpenXml, maps headings to <code>#</code>/<code>##</code>/<code>###</code>), <code>PlainTextConverter</code>, or <code>MarkdownConverter</code> (pass-through). Failures are recorded on the document (<code>Status=Failed</code>, <code>Error</code> set) rather than crashing the worker.</li>
         <li><strong>Chunk</strong> — pure string processing, zero embedding calls: split by markdown header, then sentence, greedily pack to <code>MaxChunkChars</code>, merge undersized chunks, 1-sentence overlap between consecutive chunks.</li>
         <li><strong>Embed</strong> — batches of 5 via <code>nomic-embed-text</code> (768-dim), saved as <code>DocumentChunk</code> rows.</li>
@@ -690,8 +705,11 @@ flowchart TD
         <li><strong>Finalize</strong> — <code>Status = Completed</code>, or <code>Failed</code> with <code>Error</code> populated.</li>
       </ul>
 
+      <h2>Manual retry</h2>
+      <p><code>POST /documents/{id}/retry</code> re-triggers processing for a <code>Failed</code> document: resets <code>Status</code> to <code>Pending</code>, clears <code>Error</code>, and the endpoint re-enqueues it onto the same queue the initial upload uses. <strong>404</strong> if the document doesn't exist or isn't currently <code>Failed</code>. Because stale chunks are cleared first, a retry cleanly redoes the whole pipeline instead of appending to leftover state.</p>
+
       <h2>Crash recovery &amp; metrics</h2>
-      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>.</p>
+      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>. Every step takes a <code>CancellationToken</code>, propagated from the originating HTTP request (accept) or the worker's own stopping token (processing).</p>
     </section>
 
     <!-- ============ 05 RAG QUERY PIPELINE ============ -->
@@ -731,15 +749,17 @@ sequenceDiagram
     CS->>PB: BuildTurnContext(chunks)
     alt no chunk clears RelevanceThreshold
         PB-->>CS: null
-        CS->>PG: persist canned "not found" answer
-        CS-->>U: done event, noContext=true (no LLM call)
+        CS->>PG: persist canned "not found" answer + searchTokens
+        CS-->>U: done event, noContext=true, searchTokens (no LLM call)
     else at least one chunk survives
         PB-->>CS: rendered context + confidence framing
         CS->>CS: rebuild trimmed history from Messages table
         CS->>AI: RunStreamingAsync(history + question + context)
         AI-->>CS: streamed tokens
         CS-->>U: token events (SSE), forwarded live
-        CS->>PG: persist full assembled answer + token usage
+        CS->>CS: group surviving chunks by source document → citations
+        CS->>PG: persist full assembled answer + citations + token usage
+        CS-->>U: done event with citations[], promptTokens, completionTokens, searchTokens
     end
       </div></div>
 
@@ -751,6 +771,9 @@ sequenceDiagram
         every threshold below is a ceiling ("keep anything under X"), the opposite intuition
         from a similarity score.
       </div>
+
+      <h2>Citations &amp; token accounting</h2>
+      <p>Once streaming finishes, <code>ChatService</code> groups the surviving chunks by <code>(DocumentId, FileName)</code> and turns each group into a citation — <code>Relevance = 1 - min(Distance)</code> across that document's chunks, sorted descending. Citations persist as <code>MessageCitation</code> rows (<code>SetNull</code> if the source document is later deleted) and are returned in both the SSE <code>done</code> event and <code>GET /sessions/{id}/messages</code>. Token usage is tracked across all three call sites — <code>SearchTokens</code> (question embedding), <code>PromptTokens</code>/<code>CompletionTokens</code> (chat completion) — all nullable depending on what the underlying provider reports.</p>
 
       <h2>Why this matters architecturally</h2>
       <ul>
@@ -786,6 +809,8 @@ sequenceDiagram
       <ul>
         <li><code>InitialCreate</code> — schema <code>rag</code>, the <code>message_role</code> enum, all 4 tables, all indexes (including both HNSW vector indexes) and foreign keys.</li>
         <li><code>AddMessageTokenCounts</code> — adds nullable <code>PromptTokens</code>/<code>CompletionTokens</code> to <code>Message</code>.</li>
+        <li><code>AddMessageCitations</code> — adds the <code>MessageCitation</code> table (<code>MessageId</code> FK cascade, <code>DocumentId</code> FK <code>SetNull</code>, <code>FileName</code>, <code>Relevance</code>).</li>
+        <li><code>AddMessageSearchTokens</code> — adds nullable <code>SearchTokens</code> to <code>Message</code>.</li>
       </ul>
       <p>Migrations run automatically at API startup (<code>DatabaseConfiguration.MigrateDatabaseAsync</code>, gated by <code>MigrateDbOnStart: true</code>). An <code>AppDbContextFactory</code> lets <code>dotnet ef</code> tooling construct the context without full DI, for generating new migrations locally.</p>
       <div class="callout">This replaced an earlier hand-rolled console app (<strong>Document-Rag.Migrator</strong>) that ran raw <code>.sql</code> scripts. See <strong>07 · Design Decisions</strong>.</div>
@@ -802,7 +827,7 @@ sequenceDiagram
       <h2>Logging</h2>
       <ul>
         <li><code>LogBroadcaster</code> (singleton) — bounded ring buffer (last 1000 entries) + a map of live SSE subscribers (each bounded at 256, drop-oldest), monotonic sequence numbers.</li>
-        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired alongside console and rolling-daily-file sinks, republishing every log event into <code>LogBroadcaster</code>.</li>
+        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired alongside console and rolling-daily-file sinks, republishing every log event into <code>LogBroadcaster</code>. Chat/session log calls use <code>{SessionId}</code>/<code>{SessionName}</code> structured templates; when present, the sink lifts those onto <code>LogEntry.SessionId</code>/<code>SessionName</code> so the Logs page can filter by conversation.</li>
         <li>Exposed via <code>GET /logs/stream</code> (SSE, replay-then-live) and <code>GET /logs?since=</code> (cursor polling).</li>
       </ul>
       <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer and subscriber set — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
@@ -912,7 +937,7 @@ sequenceDiagram
         <tbody>
           <tr><td class="mono">/</td><td>ChatPage</td><td>New / default chat</td></tr>
           <tr><td class="mono">/chat/:sessionId</td><td>ChatPage</td><td>A specific conversation</td></tr>
-          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, delete documents</td></tr>
+          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, retry, delete documents</td></tr>
           <tr><td class="mono">/logs</td><td>LogsPage</td><td>Live backend log stream</td></tr>
           <tr><td class="mono">/health</td><td>HealthPage</td><td>DB / embedding model / chat model status</td></tr>
         </tbody>
@@ -939,11 +964,17 @@ flowchart TD
       <ol>
         <li>On send, the user's message and an empty placeholder assistant message are appended optimistically (negative local IDs), before the server responds.</li>
         <li>The <code>onToken</code> callback appends streamed text to that placeholder as tokens arrive — an empty assistant bubble renders as a 3-dot typing indicator, then switches to markdown rendering once content exists.</li>
-        <li><code>onDone</code> replaces the placeholder's local ID with the real server <code>messageId</code> and attaches token counts, shown as a small footer on the bubble.</li>
+        <li><code>onDone</code> replaces the placeholder's local ID with the real server <code>messageId</code> and attaches <code>citations</code> and token counts (<code>promptTokens</code>/<code>completionTokens</code>/<code>searchTokens</code>). <code>MessageBubble</code> renders citations as source badges (filename + relevance %) below the answer, plus a combined token-usage footer.</li>
       </ol>
 
       <h2>Documents UX</h2>
-      <p><code>DocumentsPage</code> tracks in-flight upload progress alongside the persisted document list — in-progress uploads (name + progress bar) render above completed documents (tag badges, hover-reveal delete). This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
+      <p><code>DocumentsPage</code> tracks in-flight upload progress alongside the persisted document list, and pages through the backend's paginated <code>/documents</code> endpoint (loads page 1 up front, exposes <code>hasMore</code>/<code>loadMore</code> for the rest). While any document is <code>Pending</code>/<code>Processing</code> it polls every 2s so status transitions show up without a manual refresh. In-progress uploads (name + progress bar) render above completed documents (status icon, tag badges, hover-reveal delete), with a hover-reveal retry action and inline error message for <code>Failed</code> documents. This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
+
+      <h2>Sessions pagination</h2>
+      <p><code>useSessions()</code> mirrors the same pattern for <code>/sessions</code>: loads the first page, exposes <code>hasMore</code>/<code>loadMore</code> to fetch and append subsequent pages.</p>
+
+      <h2>Logs UX</h2>
+      <p><code>LogsPage</code> derives the set of distinct sessions present in the buffered log stream and renders one filter button per session alongside the log-level filters, so a chat turn's output can be isolated from the rest of the stream.</p>
 
       <footer class="page-footer">
         Generated from <code>Documentation/*.md</code> — the markdown files remain the

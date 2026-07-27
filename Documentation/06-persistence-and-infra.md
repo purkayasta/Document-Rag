@@ -17,6 +17,9 @@ The project uses standard **EF Core Migrations**
 - `InitialCreate` — schema `rag`, the `message_role` enum, all 4 tables, all indexes
   (including both HNSW vector indexes) and foreign keys.
 - `AddMessageTokenCounts` — adds nullable `PromptTokens`/`CompletionTokens` to `Message`.
+- `AddMessageCitations` — adds the `MessageCitation` table (`MessageId` FK cascade,
+  `DocumentId` FK `SetNull`, `FileName`, `Relevance`).
+- `AddMessageSearchTokens` — adds nullable `SearchTokens` to `Message`.
 
 Migrations run automatically at API startup (`DatabaseConfiguration.MigrateDatabaseAsync`,
 gated by `appsettings.json`'s `MigrateDbOnStart: true`). An `AppDbContextFactory`
@@ -51,7 +54,11 @@ compose file is dev-only infra, not a production deployment definition.
   bounded at 256, drop-oldest). Assigns each entry a monotonic sequence number.
 - `BroadcastLogSink` — a custom Serilog `ILogEventSink`, wired in via `.WriteTo.Sink(...)`
   alongside console and rolling-daily-file sinks, converts every log event into a
-  `LogEntry` and republishes it to `LogBroadcaster`.
+  `LogEntry` and republishes it to `LogBroadcaster`. Session/chat log calls (in
+  `ChatService`/`SessionService`) use `{SessionId}`/`{SessionName}` structured message
+  templates; Serilog captures those as named properties on the event, and
+  `BroadcastLogSink` lifts them onto `LogEntry.SessionId`/`SessionName` when present, so
+  the Logs page can filter the stream down to a single conversation.
 - Exposed via `GET /logs/stream` (SSE, replay-then-live) and `GET /logs?since=` (cursor
   polling) — see [03-api-reference.md](03-api-reference.md).
 

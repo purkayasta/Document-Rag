@@ -35,15 +35,17 @@ sequenceDiagram
     CS->>PB: BuildTurnContext(chunks)
     alt no chunk clears RelevanceThreshold
         PB-->>CS: null
-        CS->>PG: persist canned "not found" assistant message
-        CS-->>U: done event, noContext=true (no LLM call made)
+        CS->>PG: persist canned "not found" assistant message + searchTokens
+        CS-->>U: done event, noContext=true, searchTokens (no LLM call made)
     else at least one chunk survives
         PB-->>CS: rendered context + confidence framing
         CS->>CS: rebuild trimmed history from Messages table
         CS->>AI: RunStreamingAsync(history + question + context)
         AI-->>CS: streamed tokens
         CS-->>U: token events (SSE), forwarded live
-        CS->>PG: persist full assembled answer + token usage
+        CS->>CS: group surviving chunks by source document → citations
+        CS->>PG: persist full assembled answer + citations + token usage
+        CS-->>U: done event with citations[], promptTokens, completionTokens, searchTokens
     end
 ```
 
@@ -65,6 +67,18 @@ Cosine **distance**, not similarity, is what's stored and thresholded throughout
 pipeline: it ranges 0 (identical) → 2 (opposite) and lower is better, so every threshold
 below is a ceiling ("keep anything under X"), the opposite intuition from a similarity
 score.
+
+## Citations and token accounting
+
+Once the streamed answer is complete, `ChatService` groups the chunks that survived the
+relevance filter by `(DocumentId, FileName)` and turns each group into a citation —
+`Relevance = 1 - min(Distance)` across that document's surviving chunks, sorted
+descending. Citations are persisted alongside the assistant `Message`
+(`MessageCitation` rows, `SetNull` if the source document is later deleted) and returned
+in both the SSE `done` event and `GET /sessions/{id}/messages`. Token usage is tracked
+across all three call sites: `SearchTokens` (embedding the question), `PromptTokens`/
+`CompletionTokens` (the chat completion) — all nullable, since usage reporting depends on
+what the underlying `IEmbeddingGenerator`/`IChatClient` implementation surfaces.
 
 ## Why this matters architecturally
 

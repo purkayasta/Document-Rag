@@ -14,7 +14,13 @@ All entities inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-s
 - **DocumentStatus** enum — `Pending, Processing, Completed, Failed`.
 - **Session** — `Title` (default `"New Conversation"`).
 - **Message** — `SessionId` FK, `Role` (`MessageRole`), `Content`, `PromptTokens (int?)`,
-  `CompletionTokens (int?)`.
+  `CompletionTokens (int?)`, `SearchTokens (int?)` (embedding-call token usage for the
+  question), `Citations` (`List<MessageCitation>`, one per source document surfaced in the
+  answer).
+- **MessageCitation** — `MessageId` FK, `DocumentId (long?)` (`SetNull` on document
+  delete — a citation survives its source document being removed), `FileName`,
+  `Relevance (double)` (`1 - cosine distance` of the closest matching chunk from that
+  document).
 - **MessageRole** enum — `User, Assistant`, mapped to a **native Postgres enum**
   `rag.message_role` (not a string column).
 
@@ -24,6 +30,8 @@ All entities inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-s
 erDiagram
     Document ||--o{ DocumentChunk : "has many (cascade delete)"
     Session ||--o{ Message : "has many (cascade delete)"
+    Message ||--o{ MessageCitation : "has many (cascade delete)"
+    Document |o--o{ MessageCitation : "referenced by (SetNull on delete)"
 
     Document {
         long Id PK
@@ -55,6 +63,14 @@ erDiagram
         string Content
         int PromptTokens "nullable"
         int CompletionTokens "nullable"
+        int SearchTokens "nullable"
+    }
+    MessageCitation {
+        long Id PK
+        long MessageId FK
+        long DocumentId FK "nullable, SetNull on delete"
+        string FileName
+        double Relevance
     }
 ```
 

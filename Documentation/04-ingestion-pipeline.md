@@ -41,6 +41,9 @@ Runs synchronously on the upload request:
 
 Runs off the request thread, one document at a time (single-reader channel):
 
+- **Clear stale chunks** — any `DocumentChunk` rows already belonging to the document are
+  deleted before conversion starts, making `ProcessAsync` safe to re-run on a document that
+  previously indexed (e.g. via retry below) without leaving orphaned or duplicate chunks.
 - **Convert** — `DocumentConverterService` dispatches by extension to one of four
   `IDocumentConverter` implementations: `PdfConverter` (PdfPig), `DocxConverter`
   (OpenXml, maps heading styles to `#`/`##`/`###`), `PlainTextConverter`,
@@ -60,6 +63,15 @@ Runs off the request thread, one document at a time (single-reader channel):
 - **Finalize** — `Status = Completed`, or `Failed` with `Error` populated if any required
   step threw.
 
+## Manual retry
+
+`POST /documents/{id}/retry` (`DocumentService.RetryDocumentAsync`) lets a user re-trigger
+processing for a `Failed` document from the UI: it resets `Status` to `Pending`, clears
+`Error`, and the endpoint re-enqueues the document id onto the same `DocumentQueue` the
+initial upload uses. No-ops (**404**) for documents that don't exist or aren't currently
+`Failed`. Because `ProcessAsync` clears stale chunks first (see above), a retry cleanly
+redoes the whole convert/chunk/embed/tag pipeline rather than appending to leftover state.
+
 ## Crash recovery and metrics
 
 - On startup, `DocumentProcessingWorker` re-enqueues any document still `Pending` or
@@ -68,3 +80,5 @@ Runs off the request thread, one document at a time (single-reader channel):
 - `IngestionMetrics` keeps a rolling window of the last 20 outcomes and logs an error if
   the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM
   is broken," not per-document alerting. Exposed via `GET /documents/stats`.
+- Every step in `AcceptAsync`/`ProcessAsync` takes a `CancellationToken`, propagated from
+  the originating HTTP request (accept) or the worker's own stopping token (processing).

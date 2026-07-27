@@ -68,17 +68,35 @@ which page is currently open.
    as tokens arrive — `MessageBubble.tsx` renders an empty assistant bubble as a 3-dot
    typing indicator, then switches to `ReactMarkdown` rendering once content exists.
 3. `onDone` replaces the placeholder's local ID with the real server `messageId` and
-   attaches `promptTokens`/`completionTokens`, shown as a small footer on the bubble.
+   attaches `citations`, `promptTokens`/`completionTokens`/`searchTokens`. `MessageBubble`
+   renders citations as source badges (filename + relevance %) below the answer, and a
+   combined token-usage footer.
 
 ## Documents UX
 
 `DocumentsPage` → `useDocuments()` hook tracks in-flight upload progress alongside the
-persisted document list. `DocumentList`/`DocumentItem` render in-progress uploads (name +
-progress bar) above completed documents (tag badges, hover-reveal delete). This mirrors
-the backend's sync-accept/async-process split
-([04-ingestion-pipeline.md](04-ingestion-pipeline.md)) — the UI shows a document the
-moment upload completes, then reflects `Pending → Processing → Completed/Failed` as the
-backend catches up.
+persisted document list, and pages through the backend's paginated `/documents` endpoint
+(loads page 1 up front, exposes `hasMore`/`loadMore` for the rest). While any document is
+`Pending`/`Processing`, it polls for updates every 2s so status transitions show up
+without a manual refresh. `DocumentList`/`DocumentItem` render in-progress uploads (name +
+progress bar) above completed documents (status icon, tag badges, hover-reveal delete),
+and a hover-reveal retry action + inline error message for `Failed` documents
+(`retryDocument` → `POST /documents/{id}/retry`). This mirrors the backend's
+sync-accept/async-process split ([04-ingestion-pipeline.md](04-ingestion-pipeline.md)) —
+the UI shows a document the moment upload completes, then reflects
+`Pending → Processing → Completed/Failed` as the backend catches up.
+
+## Sessions pagination
+
+`useSessions()` mirrors the same pattern for `/sessions`: loads the first page, exposes
+`hasMore`/`loadMore` to fetch subsequent pages and append them to the in-memory list.
+
+## Logs UX
+
+`LogsPage` derives the set of distinct sessions present in the buffered log stream
+(`sessionId`/`sessionName` on `LogEntry`) and renders one filter button per session
+alongside the existing log-level filters, so a chat turn's ingestion/RAG/error output can
+be isolated from the rest of the stream.
 
 ## Design-system note
 
