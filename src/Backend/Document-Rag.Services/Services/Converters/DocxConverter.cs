@@ -8,7 +8,7 @@ public class DocxConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".docx";
 
-    public Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName)
+    public Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         using var document = WordprocessingDocument.Open(fileStream, false);
         var body = document.MainDocumentPart?.Document?.Body;

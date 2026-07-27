@@ -9,22 +9,25 @@ public static class SessionEndpoints
 {
     public static void MapSessionEndpoints(this WebApplication app)
     {
-        app.MapPost("/sessions", async (ISessionService sessions) =>
+        app.MapPost("/sessions", async (ISessionService sessions, CancellationToken cancellationToken) =>
         {
-            var session = await sessions.CreateSessionAsync();
+            var session = await sessions.CreateSessionAsync(cancellationToken);
             return Results.Created($"/sessions/{session.Id}", new CreateSessionResponse(session.Id, session.Title, session.CreatedAt));
         });
 
-        app.MapGet("/sessions", async (ISessionService sessions) =>
+        app.MapGet("/sessions", async (int? page, int? pageSize, ISessionService sessions, CancellationToken cancellationToken) =>
         {
-            var summaries = await sessions.GetSessionsAsync();
-            return Results.Ok(summaries.Select(s => new SessionListItemResponse(
-                s.Id, s.Title, s.CreatedAt, s.UpdatedAt, s.MessageCount, s.LastAssistantPreview)));
+            var result = await sessions.GetSessionsAsync(page ?? 1, pageSize ?? 20, cancellationToken);
+            var items = result.Items.Select(s => new SessionListItemResponse(
+                s.Id, s.Title, s.CreatedAt, s.UpdatedAt, s.MessageCount, s.LastAssistantPreview)).ToList();
+
+            return Results.Ok(new PagedResponse<SessionListItemResponse>(
+                items, result.Page, result.PageSize, result.TotalCount, result.TotalPages));
         });
 
-        app.MapGet("/sessions/{sessionId:long}", async (long sessionId, ISessionService sessions) =>
+        app.MapGet("/sessions/{sessionId:long}", async (long sessionId, ISessionService sessions, CancellationToken cancellationToken) =>
         {
-            var session = await sessions.GetSessionWithMessagesAsync(sessionId);
+            var session = await sessions.GetSessionWithMessagesAsync(sessionId, cancellationToken);
             if (session is null) return Results.NotFound();
 
             return Results.Ok(new SessionDetailResponse(
@@ -32,29 +35,29 @@ public static class SessionEndpoints
                 session.Title,
                 session.CreatedAt,
                 session.UpdatedAt,
-                session.Messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens))));
+                session.Messages.Select(ToMessageResponse)));
         });
 
-        app.MapPatch("/sessions/{sessionId:long}", async (long sessionId, RenameSessionRequest request, ISessionService sessions) =>
+        app.MapPatch("/sessions/{sessionId:long}", async (long sessionId, RenameSessionRequest request, ISessionService sessions, CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 200)
                 return Results.BadRequest("Title must be between 1 and 200 characters.");
 
-            var session = await sessions.RenameSessionAsync(sessionId, request.Title);
+            var session = await sessions.RenameSessionAsync(sessionId, request.Title, cancellationToken);
             if (session is null) return Results.NotFound();
 
             return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
         });
 
-        app.MapDelete("/sessions/{sessionId:long}", async (long sessionId, ISessionService sessions) =>
-            await sessions.DeleteSessionAsync(sessionId) ? Results.NoContent() : Results.NotFound());
+        app.MapDelete("/sessions/{sessionId:long}", async (long sessionId, ISessionService sessions, CancellationToken cancellationToken) =>
+            await sessions.DeleteSessionAsync(sessionId, cancellationToken) ? Results.NoContent() : Results.NotFound());
 
-        app.MapGet("/sessions/{sessionId:long}/messages", async (long sessionId, ISessionService sessions) =>
+        app.MapGet("/sessions/{sessionId:long}/messages", async (long sessionId, ISessionService sessions, CancellationToken cancellationToken) =>
         {
-            var messages = await sessions.GetMessagesAsync(sessionId);
+            var messages = await sessions.GetMessagesAsync(sessionId, cancellationToken);
             if (messages is null) return Results.NotFound();
 
-            return Results.Ok(messages.Select(m => new MessageResponse(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens)));
+            return Results.Ok(messages.Select(ToMessageResponse));
         });
 
         app.MapPost("/sessions/{sessionId:long}/messages", async (
@@ -62,26 +65,41 @@ public static class SessionEndpoints
             MessageRequest request,
             IChatService chat,
             ISessionService sessions,
-            HttpResponse response) =>
+            HttpResponse response,
+            CancellationToken cancellationToken) =>
         {
-            if (!await sessions.SessionExistsAsync(sessionId)) return Results.NotFound();
+            if (!await sessions.SessionExistsAsync(sessionId, cancellationToken)) return Results.NotFound();
 
             response.Headers.ContentType = "text/event-stream";
             response.Headers.CacheControl = "no-cache";
             response.Headers.Connection = "keep-alive";
 
-            await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content))
+            await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, cancellationToken))
             {
                 switch (evt)
                 {
                     case ChatToken token:
-                        await WriteEvent(response, new { type = "token", content = token.Content });
+                        await WriteEvent(response, new { type = "token", content = token.Content }, cancellationToken);
                         break;
                     case ChatCompleted done when done.NoContext:
-                        await WriteEvent(response, new { type = "done", messageId = done.MessageId, noContext = true });
+                        await WriteEvent(response, new
+                        {
+                            type = "done",
+                            messageId = done.MessageId,
+                            noContext = true,
+                            searchTokens = done.SearchTokens
+                        }, cancellationToken);
                         break;
                     case ChatCompleted done:
-                        await WriteEvent(response, new { type = "done", messageId = done.MessageId, promptTokens = done.PromptTokens, completionTokens = done.CompletionTokens });
+                        await WriteEvent(response, new
+                        {
+                            type = "done",
+                            messageId = done.MessageId,
+                            promptTokens = done.PromptTokens,
+                            completionTokens = done.CompletionTokens,
+                            searchTokens = done.SearchTokens,
+                            citations = done.Citations?.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance))
+                        }, cancellationToken);
                         break;
                 }
             }
@@ -90,9 +108,13 @@ public static class SessionEndpoints
         });
     }
 
-    private static async Task WriteEvent(HttpResponse response, object payload)
+    private static async Task WriteEvent(HttpResponse response, object payload, CancellationToken cancellationToken)
     {
-        await response.WriteAsync($"data: {JsonSerializer.Serialize(payload)}\n\n");
-        await response.Body.FlushAsync();
+        await response.WriteAsync($"data: {JsonSerializer.Serialize(payload)}\n\n", cancellationToken);
+        await response.Body.FlushAsync(cancellationToken);
     }
+
+    private static MessageResponse ToMessageResponse(Document_Rag.Services.Models.Message m) =>
+        new(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens,
+            m.Citations.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance)), m.SearchTokens);
 }

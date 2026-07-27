@@ -1,8 +1,9 @@
 import { http, json } from "@/services/http";
-import type { SessionListItemDto, SessionDetailDto, CreateSessionDto, RenameSessionDto } from "@/types";
+import type { SessionListItemDto, SessionDetailDto, CreateSessionDto, RenameSessionDto, PagedResult } from "@/types";
 
 export const sessionService = {
-  list: (): Promise<SessionListItemDto[]> => http("/sessions"),
+  list: (page = 1, pageSize = 20): Promise<PagedResult<SessionListItemDto>> =>
+    http(`/sessions?page=${page}&pageSize=${pageSize}`),
   create: (): Promise<CreateSessionDto> => http("/sessions", { method: "POST" }),
   get: (id: number): Promise<SessionDetailDto> => http(`/sessions/${id}`),
   rename: (id: number, title: string): Promise<RenameSessionDto> =>

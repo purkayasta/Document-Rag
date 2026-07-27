@@ -13,35 +13,59 @@ public record SessionSummary(
     int MessageCount,
     string? LastAssistantPreview);
 
+public record CitationInput(long? DocumentId, string FileName, double Relevance);
+
 public interface ISessionService
 {
-    Task<Session> CreateSessionAsync();
-    Task<IReadOnlyList<SessionSummary>> GetSessionsAsync();
-    Task<Session?> GetSessionWithMessagesAsync(long sessionId);
-    Task<Session?> RenameSessionAsync(long sessionId, string title);
-    Task<bool> DeleteSessionAsync(long sessionId);
-    Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId);
+    /// <summary>Creates a new chat session.</summary>
+    Task<Session> CreateSessionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Retrieves a page of session summaries, most recently updated first.</summary>
+    Task<PagedResult<SessionSummary>> GetSessionsAsync(int page = 1, int pageSize = 20, CancellationToken cancellationToken = default);
+
+    /// <summary>Retrieves a session along with its full message history.</summary>
+    Task<Session?> GetSessionWithMessagesAsync(long sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>Renames a session's title.</summary>
+    Task<Session?> RenameSessionAsync(long sessionId, string title, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a session and its messages.</summary>
+    Task<bool> DeleteSessionAsync(long sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>Retrieves all messages for a session.</summary>
+    Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>Appends a new message to a session.</summary>
     Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content,
-        int? promptTokens = null, int? completionTokens = null);
-    Task<bool> SessionExistsAsync(long sessionId);
+        int? promptTokens = null, int? completionTokens = null, IReadOnlyList<CitationInput>? citations = null,
+        int? searchTokens = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Checks whether a session with the given ID exists.</summary>
+    Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default);
 }
 
 public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger<SessionService> logger) : ISessionService
 {
-    public async Task<Session> CreateSessionAsync()
+    public async Task<Session> CreateSessionAsync(CancellationToken cancellationToken = default)
     {
         var session = new Session();
         db.Sessions.Add(session);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
         sessionCache.SetSession(session);
 
-        logger.LogInformation("Created session {SessionId}", session.Id);
+        logger.LogInformation("Created session {SessionId} ({SessionName})", session.Id, session.Title);
         return session;
     }
 
-    public async Task<IReadOnlyList<SessionSummary>> GetSessionsAsync() =>
-        await db.Sessions
-            .OrderByDescending(s => s.UpdatedAt)
+    public async Task<PagedResult<SessionSummary>> GetSessionsAsync(int page = 1, int pageSize = 20, CancellationToken cancellationToken = default)
+    {
+        (page, pageSize) = PagedResult<SessionSummary>.Normalize(page, pageSize);
+
+        var query = db.Sessions.OrderByDescending(s => s.UpdatedAt);
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .Select(s => new SessionSummary(
                 s.Id,
                 s.Title,
@@ -53,55 +77,60 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger
                     .OrderByDescending(m => m.CreatedAt)
                     .Select(m => m.Content.Substring(0, Math.Min(m.Content.Length, 80)))
                     .FirstOrDefault()))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
-    public async Task<Session?> GetSessionWithMessagesAsync(long sessionId)
+        return new PagedResult<SessionSummary>(items, page, pageSize, totalCount);
+    }
+
+    public async Task<Session?> GetSessionWithMessagesAsync(long sessionId, CancellationToken cancellationToken = default)
     {
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
         if (session is null) return null;
 
-        session.Messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        session.Messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
         return session;
     }
 
-    public async Task<Session?> RenameSessionAsync(long sessionId, string title)
+    public async Task<Session?> RenameSessionAsync(long sessionId, string title, CancellationToken cancellationToken = default)
     {
-        var session = await db.Sessions.FindAsync(sessionId);
+        var session = await db.Sessions.FindAsync([sessionId], cancellationToken);
         if (session is null) return null;
 
         session.Title = title.Trim();
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
         sessionCache.SetSession(session);
 
-        logger.LogInformation("Renamed session {SessionId}", session.Id);
+        logger.LogInformation("Renamed session {SessionId} ({SessionName})", session.Id, session.Title);
         return session;
     }
 
-    public async Task<bool> DeleteSessionAsync(long sessionId)
+    public async Task<bool> DeleteSessionAsync(long sessionId, CancellationToken cancellationToken = default)
     {
-        var session = await db.Sessions.FindAsync(sessionId);
+        var session = await db.Sessions.FindAsync([sessionId], cancellationToken);
         if (session is null) return false;
 
+        var sessionName = session.Title;
         db.Sessions.Remove(session);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
         sessionCache.Invalidate(sessionId);
 
-        logger.LogInformation("Deleted session {SessionId}", sessionId);
+        logger.LogInformation("Deleted session {SessionId} ({SessionName})", sessionId, sessionName);
         return true;
     }
 
-    public async Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId)
+    public async Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId, CancellationToken cancellationToken = default)
     {
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
         if (session is null) return null;
 
-        return await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        return await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
     }
 
     public async Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content,
-        int? promptTokens = null, int? completionTokens = null)
+        int? promptTokens = null, int? completionTokens = null, IReadOnlyList<CitationInput>? citations = null,
+        int? searchTokens = null, CancellationToken cancellationToken = default)
     {
-        var messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId));
+        var messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
 
         var message = new Message
         {
@@ -109,29 +138,37 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger
             Role = role,
             Content = content,
             PromptTokens = promptTokens,
-            CompletionTokens = completionTokens
+            CompletionTokens = completionTokens,
+            SearchTokens = searchTokens
         };
+        if (citations is { Count: > 0 })
+        {
+            message.Citations = citations
+                .Select(c => new MessageCitation { DocumentId = c.DocumentId, FileName = c.FileName, Relevance = c.Relevance })
+                .ToList();
+        }
         messages.Add(message);
 
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId));
+        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
         if (session is not null) db.Update(session);
 
         db.Messages.Add(message);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
         if (session is not null) sessionCache.SetSession(session);
 
         return message;
     }
 
-    public Task<bool> SessionExistsAsync(long sessionId) =>
-        db.Sessions.AnyAsync(s => s.Id == sessionId);
+    public Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default) =>
+        db.Sessions.AnyAsync(s => s.Id == sessionId, cancellationToken);
 
-    private Task<Session?> LoadSessionFromDbAsync(long sessionId) =>
-        db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId);
+    private Task<Session?> LoadSessionFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
+        db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
 
-    private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId) =>
+    private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
         db.Messages
+            .Include(m => m.Citations)
             .Where(m => m.SessionId == sessionId)
             .OrderBy(m => m.CreatedAt)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 }

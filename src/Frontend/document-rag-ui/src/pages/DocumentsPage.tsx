@@ -3,7 +3,8 @@ import { DocumentUpload } from "@/components/DocumentUpload";
 import { DocumentList } from "@/components/DocumentList";
 
 export function DocumentsPage() {
-  const { documents, loading, uploading, uploadDocument, deleteDocument } = useDocuments();
+  const { documents, loading, uploading, hasMore, loadMore, uploadDocument, deleteDocument, retryDocument } =
+    useDocuments();
 
   return (
     <div className="mx-auto flex h-full max-w-2xl flex-col gap-4 p-4">
@@ -21,7 +22,10 @@ export function DocumentsPage() {
           documents={documents}
           uploading={uploading}
           loading={loading}
+          hasMore={hasMore}
+          onLoadMore={loadMore}
           onDelete={deleteDocument}
+          onRetry={retryDocument}
         />
       </div>
     </div>

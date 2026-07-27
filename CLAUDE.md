@@ -10,6 +10,13 @@ of work.
 - Permission is per-task and does not carry over. Approval to implement one sub-phase is not
   approval for the next.
 
+## Rule 2 — No starting processes without asking (BLOCKING)
+
+Do **not** start any long-running process — `dotnet run`, `npm run dev`, Docker containers,
+background/watch tasks, etc. — without asking the user first, even if it seems needed to
+verify a change. Always confirm before launching one, and don't assume a prior approval
+carries over to a later turn.
+
 ## Project
 
 Document-Rag is a local, single-user document RAG (retrieval-augmented generation) app:

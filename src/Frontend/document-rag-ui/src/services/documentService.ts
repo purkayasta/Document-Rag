@@ -1,9 +1,11 @@
 import { http } from "@/services/http";
-import type { DocumentDto } from "@/types";
+import type { DocumentDto, PagedResult } from "@/types";
 
 export const documentService = {
-  list: (): Promise<DocumentDto[]> => http("/documents"),
+  list: (page = 1, pageSize = 20): Promise<PagedResult<DocumentDto>> =>
+    http(`/documents?page=${page}&pageSize=${pageSize}`),
   remove: (id: number): Promise<void> => http(`/documents/${id}`, { method: "DELETE" }),
+  retry: (id: number): Promise<void> => http(`/documents/${id}/retry`, { method: "POST" }),
 
   upload: (file: File, onProgress?: (pct: number) => void): Promise<DocumentDto> =>
     new Promise((resolve, reject) => {

@@ -9,6 +9,7 @@ public abstract class BaseEntityConfiguration<TEntity>(string schema)
 {
     protected abstract string TableName { get; }
 
+    /// <summary>Configures the table mapping, primary key, and shared audit columns before delegating to <see cref="ConfigureEntity"/>.</summary>
     public void Configure(EntityTypeBuilder<TEntity> builder)
     {
         builder.ToTable(TableName, schema);
@@ -19,5 +20,6 @@ public abstract class BaseEntityConfiguration<TEntity>(string schema)
         ConfigureEntity(builder);
     }
 
+    /// <summary>Configures entity-specific mapping not covered by the shared base configuration.</summary>
     protected abstract void ConfigureEntity(EntityTypeBuilder<TEntity> builder);
 }

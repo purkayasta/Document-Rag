@@ -6,7 +6,7 @@ namespace Document_Rag.Services.Services;
 
 public class DocumentConverterService(IEnumerable<IDocumentConverter> converters, ILogger<DocumentConverterService> logger)
 {
-    public async Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName)
+    public async Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
         var converter = converters.FirstOrDefault(c => c.CanHandle(extension))
@@ -14,7 +14,7 @@ public class DocumentConverterService(IEnumerable<IDocumentConverter> converters
 
         try
         {
-            return await converter.ConvertToMarkdownAsync(fileStream, fileName);
+            return await converter.ConvertToMarkdownAsync(fileStream, fileName, cancellationToken);
         }
         catch (Exception ex) when (ex is not NotSupportedException)
         {

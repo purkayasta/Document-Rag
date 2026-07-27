@@ -7,9 +7,11 @@ export function useMessages(sessionId: number | undefined) {
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [failedContent, setFailedContent] = useState<string | null>(null);
   const nextLocalId = useRef(-1);
 
   useEffect(() => {
+    setFailedContent(null);
     if (!sessionId) {
       setMessages([]);
       return;
@@ -25,6 +27,7 @@ export function useMessages(sessionId: number | undefined) {
   const sendMessage = useCallback(
     async (content: string) => {
       if (!sessionId) return;
+      setFailedContent(null);
 
       const userMessage: MessageDto = {
         id: nextLocalId.current--,
@@ -58,11 +61,15 @@ export function useMessages(sessionId: number | undefined) {
                 id: done.messageId ?? prev.at(-1)!.id,
                 promptTokens: done.promptTokens,
                 completionTokens: done.completionTokens,
+                searchTokens: done.searchTokens,
+                citations: done.citations,
               },
             ]),
         );
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to send message");
+        setMessages((prev) => prev.slice(0, -1));
+        setFailedContent(content);
       } finally {
         setSending(false);
       }
@@ -70,5 +77,9 @@ export function useMessages(sessionId: number | undefined) {
     [sessionId],
   );
 
-  return { messages, loading, sending, sendMessage };
+  function retryLastMessage() {
+    if (failedContent) sendMessage(failedContent);
+  }
+
+  return { messages, loading, sending, sendMessage, failedContent, retryLastMessage };
 }

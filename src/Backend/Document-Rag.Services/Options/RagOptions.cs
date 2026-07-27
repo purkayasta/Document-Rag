@@ -2,7 +2,7 @@ namespace Document_Rag.Services.Options;
 
 public class RagOptions
 {
-    public int TopK { get; set; } = 5;
+    public int TopK { get; set; } = 10;
     public int MinChunkChars { get; set; } = 300;
     public int MaxChunkChars { get; set; } = 2500;
     public float RelevanceThreshold { get; set; } = 0.5f;

@@ -7,7 +7,7 @@ public class PdfConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".pdf";
 
-    public Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName)
+    public Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         var sb = new StringBuilder();
         sb.Append("# ").AppendLine(fileName).AppendLine();

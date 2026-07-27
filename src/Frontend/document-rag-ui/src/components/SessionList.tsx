@@ -1,11 +1,14 @@
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import { SessionItem } from "@/components/SessionItem";
 import type { SessionListItemDto } from "@/types";
 
 interface SessionListProps {
   sessions: SessionListItemDto[];
   loading: boolean;
+  hasMore: boolean;
+  onLoadMore: () => void;
   activeSessionId?: number;
   onSelect: (id: number) => void;
   onRename: (id: number, title: string) => void;
@@ -15,6 +18,8 @@ interface SessionListProps {
 export function SessionList({
   sessions,
   loading,
+  hasMore,
+  onLoadMore,
   activeSessionId,
   onSelect,
   onRename,
@@ -43,6 +48,11 @@ export function SessionList({
             onDelete={() => onDelete(session.id)}
           />
         ))}
+        {hasMore && (
+          <Button variant="ghost" size="sm" className="mt-1" onClick={onLoadMore}>
+            Load more
+          </Button>
+        )}
       </div>
     </ScrollArea>
   );

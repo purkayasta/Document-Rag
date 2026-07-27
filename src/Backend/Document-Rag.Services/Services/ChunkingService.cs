@@ -7,7 +7,8 @@ namespace Document_Rag.Services.Services;
 
 public interface IChunkingService
 {
-    Task<IReadOnlyList<string>> ChunkAsync(string markdown);
+    /// <summary>Splits markdown content into retrieval-sized chunks.</summary>
+    Task<IReadOnlyList<string>> ChunkAsync(string markdown, CancellationToken cancellationToken = default);
 }
 
 public partial class ChunkingService(
@@ -16,7 +17,7 @@ public partial class ChunkingService(
 {
     private readonly RagOptions options = ragOptions.Value;
 
-    public Task<IReadOnlyList<string>> ChunkAsync(string markdown)
+    public Task<IReadOnlyList<string>> ChunkAsync(string markdown, CancellationToken cancellationToken = default)
     {
         var chunks = new List<string>();
 

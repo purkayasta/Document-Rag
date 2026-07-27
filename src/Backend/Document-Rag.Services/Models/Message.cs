@@ -8,4 +8,6 @@ public class Message : BaseEntity
     public string Content { get; set; } = string.Empty;
     public int? PromptTokens { get; set; }
     public int? CompletionTokens { get; set; }
+    public int? SearchTokens { get; set; }
+    public ICollection<MessageCitation> Citations { get; set; } = [];
 }

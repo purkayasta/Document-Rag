@@ -18,6 +18,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DocumentChunk> DocumentChunks => Set<DocumentChunk>();
     public DbSet<Session> Sessions => Set<Session>();
     public DbSet<Message> Messages => Set<Message>();
+    public DbSet<MessageCitation> MessageCitations => Set<MessageCitation>();
 
     public static void ConfigureProvider(NpgsqlDbContextOptionsBuilder npgsql)
     {
@@ -48,6 +49,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.ApplyConfiguration(new DocumentChunkConfiguration(Schema));
         modelBuilder.ApplyConfiguration(new SessionConfiguration(Schema));
         modelBuilder.ApplyConfiguration(new MessageConfiguration(Schema));
+        modelBuilder.ApplyConfiguration(new MessageCitationConfiguration(Schema));
     }
 
     public override int SaveChanges()

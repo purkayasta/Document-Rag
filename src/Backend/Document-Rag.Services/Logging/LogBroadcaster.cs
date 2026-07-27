@@ -10,9 +10,10 @@ public class LogBroadcaster
     private readonly ConcurrentDictionary<Guid, Channel<LogEntry>> _subscribers = new();
     private long _sequence;
 
-    public LogEntry Publish(DateTimeOffset ts, string level, string category, string message, string? exception)
+    public LogEntry Publish(DateTimeOffset ts, string level, string category, string message, string? exception,
+        long? sessionId, string? sessionName)
     {
-        var entry = new LogEntry(Interlocked.Increment(ref _sequence), ts, level, category, message, exception);
+        var entry = new LogEntry(Interlocked.Increment(ref _sequence), ts, level, category, message, exception, sessionId, sessionName);
 
         _recent.Enqueue(entry);
         while (_recent.Count > Capacity && _recent.TryDequeue(out _)) { }

@@ -16,6 +16,7 @@ public record HealthReport(
 
 public interface IHealthService
 {
+    /// <summary>Checks connectivity to the database and Ollama's embedding and chat models.</summary>
     Task<HealthReport> CheckAsync();
 }
 

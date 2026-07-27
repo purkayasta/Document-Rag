@@ -16,7 +16,7 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilde
 
     private float RelevanceThreshold => ragOptions.Value.RelevanceThreshold;
 
-    public string? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)
+    public TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)
     {
         var chunks = rawChunks.Where(c => c.Distance <= RelevanceThreshold).ToList();
         if (chunks.Count == 0)
@@ -53,6 +53,8 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilde
             sb.AppendLine();
         }
 
-        return sb.ToString();
+        return new TurnContext(sb.ToString(), chunks);
     }
 }
+
+public record TurnContext(string Text, IReadOnlyList<ChunkSearchResult> Chunks);

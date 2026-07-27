@@ -10,7 +10,7 @@ public class TagGenerationService(
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
     ILogger<TagGenerationService> logger)
 {
-    public async Task<(List<string> Tags, Vector? Centroid)> GenerateAsync(string markdown)
+    public async Task<(List<string> Tags, Vector? Centroid)> GenerateAsync(string markdown, CancellationToken cancellationToken = default)
     {
         var excerpt = markdown.Length > 2000 ? markdown[..2000] : markdown;
 
@@ -23,7 +23,7 @@ public class TagGenerationService(
             new(ChatRole.User, excerpt)
         };
 
-        var result = await chatClient.GetResponseAsync(messages);
+        var result = await chatClient.GetResponseAsync(messages, cancellationToken: cancellationToken);
         var raw = string.IsNullOrWhiteSpace(result.Text) ? "[]" : result.Text.Trim();
 
         var start = raw.IndexOf('[');
@@ -47,7 +47,7 @@ public class TagGenerationService(
             .Distinct()
             .ToList();
 
-        var embeddings = await embeddingGenerator.GenerateAsync(tags);
+        var embeddings = await embeddingGenerator.GenerateAsync(tags, cancellationToken: cancellationToken);
         var centroid = ComputeCentroid(embeddings);
 
         logger.LogInformation("Generated {TagCount} tags", tags.Count);

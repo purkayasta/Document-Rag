@@ -6,6 +6,8 @@ import type { SessionListItemDto } from "@/types";
 interface SidebarProps {
   sessions: SessionListItemDto[];
   sessionsLoading: boolean;
+  sessionsHasMore: boolean;
+  onLoadMoreSessions: () => void;
   activeSessionId?: number;
   onSelectSession: (id: number) => void;
   onNewChat: () => void;
@@ -16,6 +18,8 @@ interface SidebarProps {
 export function Sidebar({
   sessions,
   sessionsLoading,
+  sessionsHasMore,
+  onLoadMoreSessions,
   activeSessionId,
   onSelectSession,
   onNewChat,
@@ -32,6 +36,8 @@ export function Sidebar({
         <SessionList
           sessions={sessions}
           loading={sessionsLoading}
+          hasMore={sessionsHasMore}
+          onLoadMore={onLoadMoreSessions}
           activeSessionId={activeSessionId}
           onSelect={onSelectSession}
           onRename={onRenameSession}

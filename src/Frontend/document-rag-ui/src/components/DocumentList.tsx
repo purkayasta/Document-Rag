@@ -1,6 +1,7 @@
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
+import { Button } from "@/components/ui/button";
 import { DocumentItem } from "@/components/DocumentItem";
 import type { UploadingFile } from "@/hooks/useDocuments";
 import type { DocumentDto } from "@/types";
@@ -9,10 +10,21 @@ interface DocumentListProps {
   documents: DocumentDto[];
   uploading: UploadingFile[];
   loading: boolean;
+  hasMore: boolean;
+  onLoadMore: () => void;
   onDelete: (id: number) => void;
+  onRetry: (id: number) => void;
 }
 
-export function DocumentList({ documents, uploading, loading, onDelete }: DocumentListProps) {
+export function DocumentList({
+  documents,
+  uploading,
+  loading,
+  hasMore,
+  onLoadMore,
+  onDelete,
+  onRetry,
+}: DocumentListProps) {
   if (loading) {
     return (
       <div className="flex flex-col gap-1.5 px-1">
@@ -38,8 +50,14 @@ export function DocumentList({ documents, uploading, loading, onDelete }: Docume
             index={index + 1}
             document={document}
             onDelete={() => onDelete(document.id)}
+            onRetry={() => onRetry(document.id)}
           />
         ))}
+        {hasMore && (
+          <Button variant="ghost" size="sm" className="mt-1" onClick={onLoadMore}>
+            Load more
+          </Button>
+        )}
       </div>
     </ScrollArea>
   );

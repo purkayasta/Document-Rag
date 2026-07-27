@@ -166,6 +166,9 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.Property<MessageRole>("Role")
                         .HasColumnType("rag.message_role");
 
+                    b.Property<int?>("SearchTokens")
+                        .HasColumnType("integer");
+
                     b.Property<long>("SessionId")
                         .HasColumnType("bigint");
 
@@ -179,6 +182,47 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.HasIndex("SessionId");
 
                     b.ToTable("Message", "rag");
+                });
+
+            modelBuilder.Entity("Document_Rag.Services.Models.MessageCitation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<long?>("DocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<long>("MessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<double>("Relevance")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("MessageId");
+
+                    b.ToTable("MessageCitation", "rag");
                 });
 
             modelBuilder.Entity("Document_Rag.Services.Models.Session", b =>
@@ -235,9 +279,34 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.Navigation("Session");
                 });
 
+            modelBuilder.Entity("Document_Rag.Services.Models.MessageCitation", b =>
+                {
+                    b.HasOne("Document_Rag.Services.Models.Document", "Document")
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("FK_MessageCitation_Document");
+
+                    b.HasOne("Document_Rag.Services.Models.Message", "Message")
+                        .WithMany("Citations")
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("FK_MessageCitation_Message");
+
+                    b.Navigation("Document");
+
+                    b.Navigation("Message");
+                });
+
             modelBuilder.Entity("Document_Rag.Services.Models.Document", b =>
                 {
                     b.Navigation("Chunks");
+                });
+
+            modelBuilder.Entity("Document_Rag.Services.Models.Message", b =>
+                {
+                    b.Navigation("Citations");
                 });
 
             modelBuilder.Entity("Document_Rag.Services.Models.Session", b =>

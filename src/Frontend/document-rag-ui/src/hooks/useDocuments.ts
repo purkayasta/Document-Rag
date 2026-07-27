@@ -9,24 +9,70 @@ export interface UploadingFile {
   progress: number;
 }
 
+const IN_FLIGHT_STATUSES = new Set(["Pending", "Processing"]);
+const POLL_INTERVAL_MS = 2000;
+
 export function useDocuments() {
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState<UploadingFile[]>([]);
 
+  const loadThroughPage = useCallback(async (upToPage: number) => {
+    let items: DocumentDto[] = [];
+    let lastPage = 1;
+    let lastTotalPages = 1;
+    for (let p = 1; p <= upToPage; p++) {
+      const result = await documentService.list(p);
+      items = items.concat(result.items);
+      lastPage = result.page;
+      lastTotalPages = result.totalPages;
+    }
+    setDocuments(items);
+    setPage(lastPage);
+    setTotalPages(lastTotalPages);
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
-      setDocuments(await documentService.list());
+      await loadThroughPage(page);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load documents");
     } finally {
       setLoading(false);
     }
+  }, [loadThroughPage, page]);
+
+  useEffect(() => {
+    loadThroughPage(1)
+      .catch((err) => toast.error(err instanceof Error ? err.message : "Failed to load documents"))
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    const hasInFlightDocument = documents.some((d) => IN_FLIGHT_STATUSES.has(d.status));
+    if (!hasInFlightDocument) return;
+
+    const interval = setInterval(() => {
+      loadThroughPage(page).catch(() => {});
+    }, POLL_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [documents, page, loadThroughPage]);
+
+  async function loadMore() {
+    if (page >= totalPages) return;
+    try {
+      const result = await documentService.list(page + 1);
+      setDocuments((prev) => [...prev, ...result.items]);
+      setPage(result.page);
+      setTotalPages(result.totalPages);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load more documents");
+    }
+  }
 
   async function uploadDocument(file: File) {
     const id = crypto.randomUUID();
@@ -52,5 +98,23 @@ export function useDocuments() {
     }
   }
 
-  return { documents, loading, uploading, uploadDocument, deleteDocument };
+  async function retryDocument(id: number) {
+    try {
+      await documentService.retry(id);
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to retry document");
+    }
+  }
+
+  return {
+    documents,
+    loading,
+    uploading,
+    hasMore: page < totalPages,
+    loadMore,
+    uploadDocument,
+    deleteDocument,
+    retryDocument,
+  };
 }

@@ -15,6 +15,7 @@ const levelColor: Record<string, string> = {
 export function LogsPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [filter, setFilter] = useState<string | null>(null);
+  const [sessionFilter, setSessionFilter] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(
@@ -22,7 +23,17 @@ export function LogsPage() {
     [],
   );
 
-  const shown = filter ? logs.filter((l) => l.level === filter) : logs;
+  const sessions = [
+    ...new Map(
+      logs
+        .filter((l) => l.sessionId != null)
+        .map((l) => [l.sessionId, l.sessionName || `Session ${l.sessionId}`] as const),
+    ),
+  ];
+
+  const shown = logs
+    .filter((l) => !filter || l.level === filter)
+    .filter((l) => sessionFilter == null || l.sessionId === sessionFilter);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -41,6 +52,21 @@ export function LogsPage() {
             {lvl}
           </Button>
         ))}
+        {sessions.length > 0 && (
+          <>
+            <span className="mx-1 text-muted-foreground">|</span>
+            {sessions.map(([id, name]) => (
+              <Button
+                key={id}
+                size="sm"
+                variant={sessionFilter === id ? "default" : "outline"}
+                onClick={() => setSessionFilter(sessionFilter === id ? null : id!)}
+              >
+                {name}
+              </Button>
+            ))}
+          </>
+        )}
         <Button size="sm" variant="ghost" onClick={() => setLogs([])}>
           Clear
         </Button>
@@ -55,6 +81,9 @@ export function LogsPage() {
                 {l.level}
               </Badge>
               <span className="text-muted-foreground">{l.category}</span>
+              {l.sessionId != null && (
+                <Badge variant="secondary">{l.sessionName || `Session ${l.sessionId}`}</Badge>
+              )}
               <span className={levelColor[l.level]}>{l.message}</span>
             </div>
           ))}

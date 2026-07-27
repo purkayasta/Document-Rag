@@ -1,6 +1,12 @@
 export const MessageRole = { User: 0, Assistant: 1 } as const;
 export type MessageRole = (typeof MessageRole)[keyof typeof MessageRole];
 
+export interface CitationDto {
+  documentId: number | null;
+  fileName: string;
+  relevance: number;
+}
+
 export interface MessageDto {
   id: number;
   role: MessageRole;
@@ -8,6 +14,9 @@ export interface MessageDto {
   createdAt: string;
   promptTokens?: number | null;
   completionTokens?: number | null;
+  searchTokens?: number | null;
+  citations?: CitationDto[];
+  failed?: boolean;
 }
 
 export interface SessionListItemDto {
@@ -46,4 +55,13 @@ export interface DocumentDto {
   tags: string[];
   createdAt: string;
   status: "Pending" | "Processing" | "Completed" | "Failed";
+  error?: string | null;
+}
+
+export interface PagedResult<T> {
+  items: T[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
 }

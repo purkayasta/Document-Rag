@@ -20,28 +20,28 @@ public class DocumentIngestionService(
 {
     private const int EmbeddingBatchSize = 5;
 
-    public async Task<Document> AcceptAsync(Stream fileStream, string fileName)
+    public async Task<Document> AcceptAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         using var buffer = new MemoryStream();
-        await fileStream.CopyToAsync(buffer);
+        await fileStream.CopyToAsync(buffer, cancellationToken);
         var bytes = buffer.ToArray();
 
         logger.LogInformation("Accepting {FileName} ({Bytes} bytes)", fileName, bytes.Length);
 
         var hash = FileHasher.ComputeSha256(new MemoryStream(bytes));
 
-        if (await db.Documents.AnyAsync(d => d.ContentHash == hash))
+        if (await db.Documents.AnyAsync(d => d.ContentHash == hash, cancellationToken))
             throw new DuplicateDocumentException("This document is already indexed.");
 
-        var existing = await db.Documents.FirstOrDefaultAsync(d => d.FileName == fileName);
+        var existing = await db.Documents.FirstOrDefaultAsync(d => d.FileName == fileName, cancellationToken);
         if (existing is not null)
         {
             fileStorage.Delete(existing.StoredPath);
             db.Documents.Remove(existing);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
         }
 
-        var storedPath = await fileStorage.SaveAsync(bytes, fileName, hash);
+        var storedPath = await fileStorage.SaveAsync(bytes, fileName, hash, cancellationToken);
 
         var document = new Document
         {
@@ -52,14 +52,14 @@ public class DocumentIngestionService(
             Status = DocumentStatus.Pending
         };
         db.Documents.Add(document);
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
 
         return document;
     }
 
-    public async Task<bool> ProcessAsync(long documentId)
+    public async Task<bool> ProcessAsync(long documentId, CancellationToken cancellationToken = default)
     {
-        var document = await db.Documents.FindAsync(documentId);
+        var document = await db.Documents.FindAsync([documentId], cancellationToken);
         if (document is null)
         {
             logger.LogWarning("Processing skipped: document {DocumentId} not found", documentId);
@@ -67,20 +67,27 @@ public class DocumentIngestionService(
         }
 
         document.Status = DocumentStatus.Processing;
-        await db.SaveChangesAsync();
+        await db.SaveChangesAsync(cancellationToken);
 
         try
         {
-            var bytes = await fileStorage.ReadAsync(document.StoredPath);
-            var markdown = await converterService.ConvertToMarkdownAsync(new MemoryStream(bytes), document.FileName);
+            var staleChunks = await db.DocumentChunks.Where(c => c.DocumentId == document.Id).ToListAsync(cancellationToken);
+            if (staleChunks.Count > 0)
+            {
+                db.DocumentChunks.RemoveRange(staleChunks);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            var bytes = await fileStorage.ReadAsync(document.StoredPath, cancellationToken);
+            var markdown = await converterService.ConvertToMarkdownAsync(new MemoryStream(bytes), document.FileName, cancellationToken);
             document.MarkdownContent = markdown;
 
-            var chunks = await chunkingService.ChunkAsync(markdown);
+            var chunks = await chunkingService.ChunkAsync(markdown, cancellationToken);
 
             var allChunks = new List<DocumentChunk>();
             foreach (var batch in chunks.Chunk(EmbeddingBatchSize))
             {
-                var embeddings = await embeddingGenerator.GenerateAsync(batch.ToList());
+                var embeddings = await embeddingGenerator.GenerateAsync(batch.ToList(), cancellationToken: cancellationToken);
                 for (var i = 0; i < batch.Length; i++)
                 {
                     allChunks.Add(new DocumentChunk
@@ -94,18 +101,18 @@ public class DocumentIngestionService(
             }
 
             db.DocumentChunks.AddRange(allChunks);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
 
             logger.LogInformation("Indexed {FileName}: {ChunkCount} chunks", document.FileName, allChunks.Count);
 
             try
             {
-                var (tags, centroid) = await tagGenerationService.GenerateAsync(markdown);
+                var (tags, centroid) = await tagGenerationService.GenerateAsync(markdown, cancellationToken);
                 if (tags.Count > 0)
                 {
                     document.Tags = tags;
                     document.TagsEmbedding = centroid;
-                    await db.SaveChangesAsync();
+                    await db.SaveChangesAsync(cancellationToken);
                 }
             }
             catch (Exception ex)
@@ -116,7 +123,7 @@ public class DocumentIngestionService(
             document.Status = DocumentStatus.Completed;
             document.ProcessedAt = DateTime.UtcNow;
             document.Error = null;
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(cancellationToken);
             return true;
         }
         catch (Exception ex)
@@ -125,7 +132,7 @@ public class DocumentIngestionService(
             document.Status = DocumentStatus.Failed;
             document.Error = ex.Message;
             document.ProcessedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(CancellationToken.None);
             return false;
         }
     }

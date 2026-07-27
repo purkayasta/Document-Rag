@@ -24,7 +24,7 @@ public sealed class DocumentProcessingWorker(
             {
                 using var scope = scopeFactory.CreateScope();
                 var ingestion = scope.ServiceProvider.GetRequiredService<DocumentIngestionService>();
-                var ok = await ingestion.ProcessAsync(documentId);
+                var ok = await ingestion.ProcessAsync(documentId, stoppingToken);
 
                 if (ok)
                     metrics.RecordSuccess();

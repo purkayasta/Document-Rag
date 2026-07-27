@@ -15,8 +15,15 @@ export function RootLayout() {
   const { sessionId } = useParams();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const { sessions, loading: sessionsLoading, createSession, renameSession, deleteSession } =
-    useSessions();
+  const {
+    sessions,
+    loading: sessionsLoading,
+    hasMore: sessionsHasMore,
+    loadMore: loadMoreSessions,
+    createSession,
+    renameSession,
+    deleteSession,
+  } = useSessions();
 
   async function handleNewChat() {
     const id = await createSession();
@@ -33,6 +40,8 @@ export function RootLayout() {
     <Sidebar
       sessions={sessions}
       sessionsLoading={sessionsLoading}
+      sessionsHasMore={sessionsHasMore}
+      onLoadMoreSessions={loadMoreSessions}
       activeSessionId={sessionId ? Number(sessionId) : undefined}
       onSelectSession={handleSelectSession}
       onNewChat={handleNewChat}

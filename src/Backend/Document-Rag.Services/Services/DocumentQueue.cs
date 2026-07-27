@@ -4,7 +4,10 @@ namespace Document_Rag.Services.Services;
 
 public interface IDocumentQueue
 {
+    /// <summary>Enqueues a document for background processing.</summary>
     void Enqueue(long documentId);
+
+    /// <summary>Streams document IDs from the queue as they become available.</summary>
     IAsyncEnumerable<long> DequeueAllAsync(CancellationToken cancellationToken);
 }
 

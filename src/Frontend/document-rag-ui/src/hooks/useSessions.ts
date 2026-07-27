@@ -5,11 +5,16 @@ import type { SessionListItemDto } from "@/types";
 
 export function useSessions() {
   const [sessions, setSessions] = useState<SessionListItemDto[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     try {
-      setSessions(await sessionService.list());
+      const result = await sessionService.list(1);
+      setSessions(result.items);
+      setPage(result.page);
+      setTotalPages(result.totalPages);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load sessions");
     } finally {
@@ -20,6 +25,18 @@ export function useSessions() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  async function loadMore() {
+    if (page >= totalPages) return;
+    try {
+      const result = await sessionService.list(page + 1);
+      setSessions((prev) => [...prev, ...result.items]);
+      setPage(result.page);
+      setTotalPages(result.totalPages);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load more sessions");
+    }
+  }
 
   async function createSession(): Promise<number | null> {
     try {
@@ -50,5 +67,13 @@ export function useSessions() {
     }
   }
 
-  return { sessions, loading, createSession, renameSession, deleteSession };
+  return {
+    sessions,
+    loading,
+    hasMore: page < totalPages,
+    loadMore,
+    createSession,
+    renameSession,
+    deleteSession,
+  };
 }

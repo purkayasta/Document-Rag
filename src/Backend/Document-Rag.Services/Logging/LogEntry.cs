@@ -6,4 +6,6 @@ public record LogEntry(
     string Level,
     string Category,
     string Message,
-    string? Exception);
+    string? Exception,
+    long? SessionId,
+    string? SessionName);

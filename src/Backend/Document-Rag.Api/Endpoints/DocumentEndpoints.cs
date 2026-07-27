@@ -8,7 +8,7 @@ public static class DocumentEndpoints
 
     public static void MapDocumentEndpoints(this WebApplication app)
     {
-        app.MapPost("/documents", async (IFormFile file, DocumentIngestionService ingestion, IDocumentQueue queue) =>
+        app.MapPost("/documents", async (IFormFile file, DocumentIngestionService ingestion, IDocumentQueue queue, CancellationToken cancellationToken) =>
         {
             var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
             if (!AllowedExtensions.Contains(ext))
@@ -18,7 +18,7 @@ public static class DocumentEndpoints
                 return Results.BadRequest("File exceeds 15 MB limit.");
 
             await using var stream = file.OpenReadStream();
-            var doc = await ingestion.AcceptAsync(stream, file.FileName);
+            var doc = await ingestion.AcceptAsync(stream, file.FileName, cancellationToken);
             queue.Enqueue(doc.Id);
 
             return Results.Created($"/documents/{doc.Id}", new
@@ -29,19 +29,26 @@ public static class DocumentEndpoints
             });
         }).DisableAntiforgery();
 
-        app.MapGet("/documents", async (IDocumentService documents) =>
-            Results.Ok(await documents.GetDocumentsAsync()));
+        app.MapGet("/documents", async (int? page, int? pageSize, IDocumentService documents, CancellationToken cancellationToken) =>
+            Results.Ok(await documents.GetDocumentsAsync(page ?? 1, pageSize ?? 20, cancellationToken)));
 
-        app.MapGet("/documents/{id:long}", async (long id, IDocumentService documents) =>
+        app.MapGet("/documents/{id:long}", async (long id, IDocumentService documents, CancellationToken cancellationToken) =>
         {
-            var doc = await documents.GetDocumentAsync(id);
+            var doc = await documents.GetDocumentAsync(id, cancellationToken);
             return doc is null ? Results.NotFound() : Results.Ok(doc);
         });
 
         app.MapGet("/documents/stats", (IngestionMetrics metrics) =>
             Results.Ok(metrics.Snapshot()));
 
-        app.MapDelete("/documents/{id:long}", async (long id, IDocumentService documents) =>
-            await documents.DeleteDocumentAsync(id) ? Results.NoContent() : Results.NotFound());
+        app.MapDelete("/documents/{id:long}", async (long id, IDocumentService documents, CancellationToken cancellationToken) =>
+            await documents.DeleteDocumentAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound());
+
+        app.MapPost("/documents/{id:long}/retry", async (long id, IDocumentService documents, IDocumentQueue queue, CancellationToken cancellationToken) =>
+        {
+            if (!await documents.RetryDocumentAsync(id, cancellationToken)) return Results.NotFound();
+            queue.Enqueue(id);
+            return Results.NoContent();
+        });
     }
 }

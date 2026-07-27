@@ -10,7 +10,7 @@ namespace Document_Rag.Services.Services;
 
 public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions, ILogger<VectorSearchService> logger)
 {
-    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector)
+    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector, CancellationToken cancellationToken = default)
     {
         var opts = ragOptions.Value;
 
@@ -21,7 +21,7 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
             .OrderBy(x => x.Distance)
             .Take(10)
             .Select(x => x.Id)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var query = db.DocumentChunks.AsQueryable();
         if (matchedDocIds.Count > 0)
@@ -32,13 +32,14 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
             .Take(opts.TopK)
             .Select(c => new ChunkSearchResult(
                 c.Content,
+                c.DocumentId,
                 c.Document.FileName,
                 c.Embedding.CosineDistance(queryVector)))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         logger.LogInformation("Tag-matched {DocCount} docs; returning {ChunkCount} chunks", matchedDocIds.Count, results.Count);
         return results;
     }
 }
 
-public record ChunkSearchResult(string Content, string FileName, double Distance);
+public record ChunkSearchResult(string Content, long DocumentId, string FileName, double Distance);

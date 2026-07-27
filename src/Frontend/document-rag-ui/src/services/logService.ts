@@ -7,6 +7,8 @@ export interface LogEntry {
   category: string;
   message: string;
   exception?: string | null;
+  sessionId?: number | null;
+  sessionName?: string | null;
 }
 
 export const logService = {

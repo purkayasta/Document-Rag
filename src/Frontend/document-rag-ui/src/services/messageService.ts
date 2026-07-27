@@ -1,5 +1,5 @@
 import { http } from "@/services/http";
-import type { MessageDto } from "@/types";
+import type { CitationDto, MessageDto } from "@/types";
 
 export interface ChatEvent {
   type: "token" | "done";
@@ -8,6 +8,8 @@ export interface ChatEvent {
   noContext?: boolean;
   promptTokens?: number | null;
   completionTokens?: number | null;
+  searchTokens?: number | null;
+  citations?: CitationDto[];
 }
 
 export const messageService = {
