@@ -1,9 +1,11 @@
-import ReactMarkdown from "react-markdown";
+import { lazy, Suspense } from "react";
 import { FileText } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { MessageRole, type MessageDto } from "@/types";
+
+const MarkdownContent = lazy(() => import("@/components/MarkdownContent"));
 
 interface MessageBubbleProps {
   message: MessageDto;
@@ -29,8 +31,10 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             <span className="typing-dot" />
           </div>
         ) : (
-          <div className="text-sm [&_code]:rounded [&_code]:bg-background/50 [&_code]:px-1 [&_p]:mb-2 [&_p:last-child]:mb-0 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5">
-            <ReactMarkdown>{message.content}</ReactMarkdown>
+          <div className="text-sm">
+            <Suspense fallback={<p className="whitespace-pre-wrap">{message.content}</p>}>
+              <MarkdownContent content={message.content} />
+            </Suspense>
             {message.citations != null && message.citations.length > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">Sources:</span>

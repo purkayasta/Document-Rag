@@ -24,6 +24,8 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         If the context does not contain the answer, say you don't know — never use outside knowledge
         or fabricate. Do not mention file names, sources, or relevance scores in your answer;
         sources are shown to the user separately.
+        Format answers in Markdown: use **bold** for key terms, bullet or numbered lists for steps,
+        and fenced code blocks with a language tag for any code.
         """;
 
     public const string NoContextAnswer =
