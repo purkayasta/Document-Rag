@@ -383,8 +383,8 @@
 
       <div class="stats">
         <div class="stat"><div class="n">2</div><div class="l">.NET assemblies</div></div>
-        <div class="stat"><div class="n">14</div><div class="l">HTTP endpoints</div></div>
-        <div class="stat"><div class="n">4</div><div class="l">domain entities</div></div>
+        <div class="stat"><div class="n">17</div><div class="l">HTTP endpoints</div></div>
+        <div class="stat"><div class="n">5</div><div class="l">domain entities</div></div>
         <div class="stat"><div class="n">768</div><div class="l">embedding dimensions</div></div>
         <div class="stat"><div class="n">5</div><div class="l">frontend pages</div></div>
       </div>
@@ -396,7 +396,7 @@
         <span class="chip">PostgreSQL 16 + pgvector</span>
         <span class="chip">Ollama · nomic-embed-text</span>
         <span class="chip">Ollama · phi4-mini</span>
-        <span class="chip">React 19 + Vite</span>
+        <span class="chip">React 19 + Vite 8</span>
         <span class="chip">Tailwind v4 + shadcn/ui</span>
       </div>
 
@@ -426,7 +426,7 @@ flowchart LR
         <button class="roadmap-card" data-tab="rag"><span class="num">05</span><h4>RAG Query Pipeline</h4><p>Retrieval, prompt construction, streaming answers, no-context short-circuit.</p></button>
         <button class="roadmap-card" data-tab="infra"><span class="num">06</span><h4>Persistence &amp; Infra</h4><p>Postgres/pgvector schema, EF migrations, docker-compose, logging, caching.</p></button>
         <button class="roadmap-card" data-tab="decisions"><span class="num">07</span><h4>Design Decisions</h4><p>Every major trade-off: what was chosen, what was passed over, and why.</p></button>
-        <button class="roadmap-card" data-tab="frontend"><span class="num">08</span><h4>Frontend</h4><p>React/Vite SPA — stack, routes, SSE streaming, upload UX.</p></button>
+        <button class="roadmap-card" data-tab="frontend"><span class="num">08</span><h4>Frontend</h4><p>React/Vite SPA — stack, in-house router, routes, SSE streaming, Markdown rendering, upload UX, theming, scripts.</p></button>
       </div>
 
       <div class="callout">
@@ -467,14 +467,14 @@ flowchart LR
     subgraph SVC["Document-Rag.Services  (class library)"]
         Models["Models/*<br/>entities"]
         Infra["Infrastructure/*<br/>AppDbContext, EF configs, migrations"]
-        Services["Services/*<br/>ingestion, chunking, RAG, chat, session"]
+        Services["Services/*<br/>ingestion, chunking, RAG, chat, session, title generation"]
         BG["BackgroundServices/*<br/>DocumentProcessingWorker"]
         Log["Logging/*<br/>Serilog broadcast sink"]
         Opt["Options/*<br/>strongly-typed config"]
     end
     API -->|references| SVC
       </div></div>
-      <p><code>Document-Rag.Api</code> is deliberately thin — routing and DI wiring only, no business logic. Everything that touches the database, an LLM, or the filesystem lives in <code>Document-Rag.Services</code>.</p>
+      <p><code>Document-Rag.Api</code> is deliberately thin — routing and DI wiring only, no business logic. Everything that touches the database, an LLM, or the filesystem lives in <code>Document-Rag.Services</code>, whose <code>ServiceCollectionExtensions.AddApplicationServices</code> is the single DI entry point (options, <code>AppDbContext</code>, Ollama <code>IChatClient</code>/embedding generator, the singleton <code>AIAgent</code>, and every service behind its interface). Non-entity classes are <code>sealed</code> by default.</p>
       <div class="callout">
         There used to be a third project, <strong>Document-Rag.Migrator</strong> (a console
         app running raw <code>.sql</code> scripts). It's been removed and replaced by
@@ -492,22 +492,24 @@ flowchart TD
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
     Route -->|/logs| LogEp[LogEndpoints]
+    LogEp --> LB[LogBroadcaster<br/>in-memory]
     DocEp --> DocSvc[Services layer]
     SessEp --> DocSvc
     HealthEp --> DocSvc
     DocSvc --> DB[(Postgres + pgvector)]
     DocSvc --> Ollama2[Ollama<br/>embeddings + chat]
       </div></div>
-      <p>Startup order in <code>Program.cs</code>: configure Serilog → register services (<code>AddApiServices</code>) → build app → run EF migrations if <code>MigrateDbOnStart</code> is true → wire middleware pipeline → map endpoints → run.</p>
+      <p>Startup order in <code>Program.cs</code>: configure Serilog (<code>AddSerilogLogging</code>) → register services (<code>AddApiServices</code>: 15 MB Kestrel body limit, <code>AddApplicationServices</code>, allow-any CORS) → build app → run EF migrations if <code>MigrateDbOnStart</code> is true (<code>MigrateDatabaseAsync</code>) → wire middleware pipeline (<code>UseApiPipeline</code>) → map endpoints (<code>MapApiEndpoints</code>) → run.</p>
+      <p><code>ExceptionHandlingMiddleware</code> maps <code>DuplicateDocumentException</code> → <strong>409</strong> and <code>DocumentConversionException</code> → <strong>422</strong> (logged as warnings, no stack trace), <code>HttpRequestException</code> (Ollama unreachable) → <strong>503</strong> and anything else → <strong>500</strong> (logged as errors); <code>RequestLoggingMiddleware</code> logs method, path, status and elapsed ms for every request.</p>
 
       <h2>Runtime dependencies</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Dependency</th><th>Role</th><th>Where it runs</th></tr></thead>
         <tbody>
           <tr><td>PostgreSQL 16 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
-          <tr><td>Ollama</td><td>Embeddings (<code>nomic-embed-text</code>, 768-dim) + chat (<code>phi4-mini</code>)</td><td>Host machine, <code>localhost:11434</code></td></tr>
+          <tr><td>Ollama</td><td>Embeddings (<code>nomic-embed-text</code>, 768-dim) + chat (<code>phi4-mini</code>, <code>num_ctx</code> 8192)</td><td>Host machine, <code>localhost:11434</code></td></tr>
           <tr><td>Local disk</td><td>Uploaded file storage (<code>FileStorageOptions.UploadPath</code>)</td><td>API host filesystem</td></tr>
-          <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server, <code>localhost:5173</code></td></tr>
+          <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server (or a static build), <code>localhost:5173</code></td></tr>
         </tbody>
       </table></div>
       <p><code>docker-compose.yml</code> only runs Postgres — the API self-migrates its schema on startup and runs directly (<code>dotnet run</code>), not containerized end-to-end. No Redis, no external vector DB, no message broker: session caching is in-process <code>IMemoryCache</code>, and the ingestion queue is an in-process <code>Channel&lt;long&gt;</code>. This is a single-instance app — see <strong>07 · Design Decisions</strong> for the scaling trade-off.</p>
@@ -517,7 +519,7 @@ flowchart TD
     <section class="tab-panel" id="tab-domain">
       <span class="eyebrow">02 · Data</span>
       <h1>Domain Model</h1>
-      <p class="lede">All entities inherit <code>BaseEntity</code>: <code>Id (long)</code>, <code>CreatedAt</code>, <code>UpdatedAt</code>, auto-stamped in <code>AppDbContext.SaveChanges</code> (<code>CreatedAt</code> is never overwritten on update).</p>
+      <p class="lede">All entities inherit <code>BaseEntity</code>: <code>Id (long)</code>, <code>CreatedAt</code>, <code>UpdatedAt</code>, auto-stamped in <code>AppDbContext.SaveChanges</code>/<code>SaveChangesAsync</code> (<code>CreatedAt</code> is never overwritten on update; both also default to <code>now()</code> at the database level).</p>
 
       <div class="diagram"><div class="mermaid">
 erDiagram
@@ -569,10 +571,10 @@ erDiagram
 
       <h2>Entities</h2>
       <ul>
-        <li><strong>Document</strong> — <code>FileName</code>, <code>StoredPath</code>, <code>ContentHash</code> (SHA-256, unique — dedup key), <code>MarkdownContent</code>, <code>Tags</code> (<code>jsonb</code>), <code>TagsEmbedding</code> (nullable centroid for coarse pre-filtering), <code>Status</code>, <code>Error</code>, <code>ProcessedAt</code>.</li>
+        <li><strong>Document</strong> — <code>FileName</code>, <code>StoredPath</code>, <code>ContentHash</code> (SHA-256, unique — dedup key), <code>MarkdownContent</code>, <code>Tags</code> (<code>jsonb</code>), <code>TagsEmbedding</code> (<code>vector(768)?</code>, nullable centroid for coarse pre-filtering), <code>Status</code> (stored as a string), <code>Error</code>, <code>ProcessedAt</code>.</li>
         <li><strong>DocumentChunk</strong> — <code>DocumentId</code> FK, <code>ChunkIndex</code>, <code>Content</code>, <code>Embedding</code> (<code>vector(768)</code>, non-null — every chunk always has an embedding by the time it's persisted).</li>
         <li><strong>DocumentStatus</strong> enum — <code>Pending → Processing → Completed / Failed</code>.</li>
-        <li><strong>Session</strong> — <code>Title</code> (default <code>"New Conversation"</code>).</li>
+        <li><strong>Session</strong> — <code>Title</code> (default <code>"New Conversation"</code>, also a DB default). Replaced by an LLM-generated title via <code>SessionService.GenerateTitleAsync</code> (<code>POST /sessions/{id}/title</code>) once the session has at least 4 messages and still carries the default title.</li>
         <li><strong>Message</strong> — <code>SessionId</code> FK, <code>Role</code>, <code>Content</code>, <code>PromptTokens</code>, <code>CompletionTokens</code>, <code>SearchTokens</code> (embedding-call usage), <code>Citations</code> (one <code>MessageCitation</code> per source document surfaced in the answer).</li>
         <li><strong>MessageCitation</strong> — <code>MessageId</code> FK (cascade), <code>DocumentId</code> FK (nullable, <code>SetNull</code> on document delete), <code>FileName</code>, <code>Relevance</code> (<code>1 - cosine distance</code>).</li>
         <li><strong>MessageRole</strong> enum — <code>User, Assistant</code>, mapped to a <strong>native Postgres enum</strong> <code>rag.message_role</code>, not a string column.</li>
@@ -590,8 +592,9 @@ erDiagram
 
       <h2>Schema conventions</h2>
       <ul>
-        <li>Postgres schema: <code>rag</code> (not <code>public</code>).</li>
-        <li>Table names are singular (<code>Document</code>, not <code>Documents</code>).</li>
+        <li>Postgres schema: <code>rag</code> (not <code>public</code>) — <code>AppDbContext.Schema</code>.</li>
+        <li>Table names are singular (<code>Document</code>, not <code>Documents</code>) — each configuration's <code>TableName</code>, applied by <code>BaseEntityConfiguration&lt;T&gt;</code>.</li>
+        <li>Foreign keys are explicitly named: <code>FK_DocumentChunk_Document</code>, <code>FK_Message_Session</code>, <code>FK_MessageCitation_Message</code>, <code>FK_MessageCitation_Document</code>.</li>
         <li><code>Id</code> columns are <code>GENERATED ALWAYS AS IDENTITY</code> — the app can never manually insert an explicit ID.</li>
         <li>Two HNSW (<code>vector_cosine_ops</code>) indexes: <code>IX_Document_TagsEmbedding</code>, <code>IX_DocumentChunk_Embedding</code>. See <strong>07 · Design Decisions</strong> for why HNSW over IVFFlat.</li>
         <li>Unique index <code>UX_Document_ContentHash</code> enforces content-hash dedup at the database level, not just in application code.</li>
@@ -604,14 +607,17 @@ erDiagram
       <h1>API Reference</h1>
       <p class="lede">All routes are minimal APIs, mapped by <code>Endpoints/*.cs</code> and registered in <code>EndpointConfiguration.MapApiEndpoints()</code>.</p>
 
+      <h2>Error responses</h2>
+      <p><code>ExceptionHandlingMiddleware</code> maps unhandled exceptions to a JSON <code>{ "error": "..." }</code> body: <code>DuplicateDocumentException</code> → <strong>409</strong>, <code>DocumentConversionException</code> → <strong>422</strong>, <code>HttpRequestException</code> (Ollama unreachable) → <strong>503</strong>, anything else → <strong>500</strong>. 4xx rejections are logged as warnings, 5xx as errors with the stack trace. Validation failures raised directly by endpoints (e.g. bad file type) return <strong>400</strong> with a plain string body.</p>
+
       <h2>Documents</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-post">POST</td><td><code>/documents</code></td><td>Upload a file (.pdf/.docx/.txt/.md, 15MB cap). Hashes + stores it, inserts a <code>Pending</code> row, enqueues for background processing. Returns <strong>201</strong>.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/documents?page=&amp;pageSize=</code></td><td>Paginated documents — summaries with chunk count, tags, status, <code>error</code>. Defaults <code>page=1</code>, <code>pageSize=20</code> (clamped 1–100). Returns <code>PagedResponse&lt;DocumentSummary&gt;</code>.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/documents/{id}</code></td><td>Single document detail (includes <code>Error</code>, <code>ProcessedAt</code>) or <strong>404</strong>.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/documents/stats</code></td><td>Ingestion metrics snapshot — rolling success/fail counts and failure ratio.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/documents</code></td><td>Multipart upload (form field <code>file</code>; .pdf/.docx/.txt/.md, 15MB cap → <strong>400</strong> otherwise). Hashes + stores it, inserts a <code>Pending</code> row, enqueues for background processing. Returns <strong>201</strong> <code>{ id, fileName, status }</code>; <strong>409</strong> if identical content is already indexed.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents?page=&amp;pageSize=</code></td><td>Paginated documents, newest first — summaries with chunk count, tags, status, <code>error</code>. Defaults <code>page=1</code>, <code>pageSize=20</code> (clamped 1–100). Returns <code>PagedResponse&lt;DocumentSummary&gt;</code> (<code>items</code>, <code>page</code>, <code>pageSize</code>, <code>totalCount</code>, <code>totalPages</code>).</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents/{id}</code></td><td>Single document detail (includes <code>error</code>, <code>processedAt</code>) or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/documents/stats</code></td><td>Ingestion metrics snapshot — <code>{ total, succeeded, failed, recentFailureRatio }</code>.</td></tr>
           <tr><td class="verb v-delete">DELETE</td><td><code>/documents/{id}</code></td><td>Deletes the document row and its stored file. <strong>204</strong> / <strong>404</strong>.</td></tr>
           <tr><td class="verb v-post">POST</td><td><code>/documents/{id}/retry</code></td><td>Re-queues a <code>Failed</code> document — resets to <code>Pending</code>, clears <code>Error</code>, re-enqueues. <strong>204</strong> / <strong>404</strong>.</td></tr>
         </tbody>
@@ -621,30 +627,32 @@ erDiagram
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-post">POST</td><td><code>/sessions</code></td><td>Create a new chat session.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/sessions?page=&amp;pageSize=</code></td><td>Paginated session summaries (title, timestamps, message count, last assistant preview), most recently updated first. Same <code>PagedResponse&lt;T&gt;</code> shape as <code>/documents</code>.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}</code></td><td>Full session detail with all messages, or <strong>404</strong>.</td></tr>
-          <tr><td class="verb v-patch">PATCH</td><td><code>/sessions/{id}</code></td><td>Rename a session (title 1–200 chars).</td></tr>
-          <tr><td class="verb v-delete">DELETE</td><td><code>/sessions/{id}</code></td><td>Delete a session (cascades its messages).</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}/messages</code></td><td>List messages for a session (each includes <code>citations</code>, <code>searchTokens</code>), or <strong>404</strong>.</td></tr>
-          <tr><td class="verb v-post">POST</td><td><code>/sessions/{id}/messages</code></td><td><strong>The RAG chat endpoint.</strong> Streams the answer via SSE.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/sessions</code></td><td>Create a new chat session. <strong>201</strong> <code>{ id, title, createdAt }</code>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions?page=&amp;pageSize=</code></td><td>Paginated session summaries (<code>id</code>, <code>title</code>, <code>createdAt</code>, <code>updatedAt</code>, <code>messageCount</code>, <code>lastMessage</code> — first 80 chars of the latest assistant reply), most recently updated first. Same <code>PagedResponse&lt;T&gt;</code> shape as <code>/documents</code>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}</code></td><td>Full session detail (<code>id</code>, <code>title</code>, <code>createdAt</code>, <code>updatedAt</code>, <code>messages</code>), or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-patch">PATCH</td><td><code>/sessions/{id}</code></td><td>Rename a session — body <code>{ title }</code> (1–200 chars, else <strong>400</strong>). <strong>200</strong> <code>{ id, title, updatedAt }</code> / <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/sessions/{id}/title</code></td><td>Generate a title from the conversation via the chat LLM. Only acts while the session still has its default <code>New Conversation…</code> title and has 4+ messages; otherwise returns the session unchanged. <strong>200</strong> <code>{ id, title, updatedAt }</code> / <strong>404</strong>. The UI calls this after a reply completes.</td></tr>
+          <tr><td class="verb v-delete">DELETE</td><td><code>/sessions/{id}</code></td><td>Delete a session (cascades its messages). <strong>204</strong> / <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/sessions/{id}/messages</code></td><td>List messages for a session (<code>id</code>, <code>role</code>, <code>content</code>, <code>createdAt</code>, <code>promptTokens</code>, <code>completionTokens</code>, <code>citations</code>, <code>searchTokens</code>), or <strong>404</strong>.</td></tr>
+          <tr><td class="verb v-post">POST</td><td><code>/sessions/{id}/messages</code></td><td><strong>The RAG chat endpoint.</strong> Body <code>{ content }</code>. Streams the answer via SSE.</td></tr>
         </tbody>
       </table></div>
 
       <h3>The chat endpoint, in detail</h3>
-      <p><code>POST /sessions/{id}/messages</code> streams Server-Sent Events rather than a single JSON body:</p>
+      <p><code>POST /sessions/{id}/messages</code> streams Server-Sent Events (<code>data: {json}\n\n</code>, camelCase) rather than a single JSON body:</p>
       <ul>
         <li>Zero or more <code>{"type":"token","content":"..."}</code> events, one per streamed LLM token.</li>
-        <li>A final event, either <code>{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...,"searchTokens":...,"citations":[{"documentId":...,"fileName":...,"relevance":...}]}</code> or <code>{"type":"done","noContext":true,"messageId":...,"searchTokens":...}</code> when no chunk cleared the relevance threshold (no LLM call made).</li>
-        <li><strong>404</strong> if the session doesn't exist.</li>
-        <li>Cancellable — every endpoint threads the request's <code>CancellationToken</code> down through the service layer, so a client disconnect stops in-flight retrieval/generation.</li>
+        <li>A final event, either <code>{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...,"searchTokens":...,"citations":[{"documentId":...,"fileName":...,"relevance":...}]}</code> — <code>citations</code> is one entry per distinct source document, sorted by descending relevance — or <code>{"type":"done","messageId":...,"noContext":true,"searchTokens":...}</code> when no chunk cleared the relevance threshold (no LLM call made; <code>searchTokens</code> still reflects the question-embedding call).</li>
+        <li><code>{"type":"error","message":"Failed to generate a response. Please try again."}</code> if retrieval or generation throws mid-stream (the status code is already 200 by then). Nothing from the failed turn is persisted.</li>
+        <li><strong>404</strong> (before any streaming) if the session doesn't exist.</li>
+        <li>Cancellable — the document and session endpoints thread the request's <code>CancellationToken</code> down through the service layer, so a client disconnect stops in-flight retrieval/generation; the disconnect is logged and the turn is not persisted.</li>
       </ul>
 
       <h2>Health</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-get">GET</td><td><code>/health</code></td><td>DB connectivity + Ollama model availability for both embedding and chat models.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/health</code></td><td>DB connectivity (<code>CanConnectAsync</code>) + Ollama model availability (<code>GET /api/tags</code>) for both embedding and chat models. Logs a warning when any check is degraded.</td></tr>
         </tbody>
       </table></div>
       <p>Response shape: <code>{ database:{ok,name}, embeddingModel:{ok,name}, chatModel:{ok,name} }</code> — consumed directly by the frontend's Health page (one card per check).</p>
@@ -653,8 +661,8 @@ erDiagram
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries (each carries an optional <code>sessionId</code>/<code>sessionName</code> when from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/logs?since=</code></td><td>Polling alternative — entries newer than a sequence cursor, plus the current cursor.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries (each carries an optional <code>sessionId</code>/<code>sessionName</code> when from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live until the client disconnects.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/logs?since=</code></td><td>Polling alternative — returns <code>{ cursor, entries }</code>: entries newer than a sequence cursor (default 0), plus the current cursor.</td></tr>
         </tbody>
       </table></div>
     </section>
@@ -676,33 +684,34 @@ flowchart TD
     B5 --> C["Enqueue doc id<br/>DocumentQueue (Channel&lt;long&gt;)"]
     C --> D["DocumentProcessingWorker<br/>(BackgroundService, single reader)"]
     D --> E[ProcessAsync]
-    E --> F["DocumentConverterService<br/>pdf / docx / txt / md → markdown"]
+    E --> F["DocumentConverterService<br/>pdf / docx / txt / md → markdown text"]
     F --> G["ChunkingService<br/>header split → sentence split →<br/>greedy pack → merge small → 1-sentence overlap"]
     G --> H["Embed each chunk<br/>(batched x5, nomic-embed-text)"]
     H --> I[(Save DocumentChunk rows)]
-    E --> J["TagGenerationService (best-effort)<br/>LLM → 5-10 tags → embed → average = centroid"]
+    E --> J["TagGenerationService (best-effort)<br/>LLM → 5-10 tags → embed each → average = centroid"]
     J --> K[(Document.Tags jsonb<br/>Document.TagsEmbedding vector768)]
-    E --> L[(Document.Status = Completed / Failed)]
+    E --> L[(Document.Status = Completed / Failed + Error)]
     L -.->|"manual retry (Failed → Pending)"| E
       </div></div>
 
       <h2>Accept step — synchronous, on the request thread</h2>
       <ol>
-        <li>Reject unsupported extensions and files over 15MB before touching disk.</li>
+        <li>The endpoint handler rejects unsupported extensions and files over 15MB (<strong>400</strong>) before calling into the service, so unusable uploads never touch disk.</li>
         <li>Hash the file (SHA-256); reject if the hash already exists — dedup by content, enforced both in code and a unique DB index.</li>
-        <li>If a document with the same <em>filename</em> (different content) exists, it's replaced.</li>
+        <li>If a document with the same <em>filename</em> (different content) exists, it's replaced — its stored file and row (chunks cascade) are deleted before the new upload is saved.</li>
         <li>Save the file to disk, path <code>{hash}_{sanitizedName}</code>.</li>
-        <li>Insert the <code>Document</code> row as <code>Pending</code> and return immediately — the client gets a fast <strong>201</strong> without waiting for conversion/chunking/embedding.</li>
+        <li>Insert the <code>Document</code> row as <code>Pending</code> and return immediately — the client gets a fast <strong>201</strong> (<code>{ id, fileName, status }</code>) without waiting for conversion/chunking/embedding; the endpoint then enqueues the id. A duplicate surfaces as <strong>409</strong> via <code>ExceptionHandlingMiddleware</code>.</li>
       </ol>
 
       <h2>Processing step — off the request thread, one document at a time</h2>
+      <p>Single-reader channel, a fresh DI scope per document. <code>ProcessAsync</code> first flips the row to <code>Processing</code>:</p>
       <ul>
         <li><strong>Clear stale chunks</strong> — any existing <code>DocumentChunk</code> rows for the document are deleted before conversion starts, so re-running <code>ProcessAsync</code> (e.g. via retry) never leaves orphaned or duplicate chunks.</li>
         <li><strong>Convert</strong> — dispatches by extension to <code>PdfConverter</code> (PdfPig), <code>DocxConverter</code> (OpenXml, maps headings to <code>#</code>/<code>##</code>/<code>###</code>), <code>PlainTextConverter</code>, or <code>MarkdownConverter</code> (pass-through). Failures are recorded on the document (<code>Status=Failed</code>, <code>Error</code> set) rather than crashing the worker.</li>
-        <li><strong>Chunk</strong> — pure string processing, zero embedding calls: split by markdown header, then sentence, greedily pack to <code>MaxChunkChars</code>, merge undersized chunks, 1-sentence overlap between consecutive chunks.</li>
+        <li><strong>Chunk</strong> — pure string processing, zero embedding calls: split by markdown header (<code>#</code>–<code>###</code>), then sentence, greedily pack to <code>MaxChunkChars</code> (default 2500), merge chunks under <code>MinChunkChars</code> (default 300) forward (a short tail folds into the previous chunk), 1-sentence overlap between consecutive chunks within a section. Both limits are <code>Rag:</code> config keys (<code>RagOptions</code>).</li>
         <li><strong>Embed</strong> — batches of 5 via <code>nomic-embed-text</code> (768-dim), saved as <code>DocumentChunk</code> rows.</li>
-        <li><strong>Tag</strong> (best-effort — failure here doesn't fail the document) — the chat LLM proposes 5–10 tags from the first 2000 characters; each tag is embedded and averaged into a centroid stored on <code>TagsEmbedding</code>, powering the coarse pre-filter at query time.</li>
-        <li><strong>Finalize</strong> — <code>Status = Completed</code>, or <code>Failed</code> with <code>Error</code> populated.</li>
+        <li><strong>Tag</strong> (best-effort — failure here doesn't fail the document) — the chat LLM proposes 5–10 tags (JSON array) from the first 2000 characters, normalized (trimmed, lowercased, ≤100 chars, distinct); each tag is embedded and averaged into a centroid stored on <code>TagsEmbedding</code>, powering the coarse pre-filter at query time.</li>
+        <li><strong>Finalize</strong> — <code>Status = Completed</code> (with <code>ProcessedAt</code> set, <code>Error</code> cleared), or <code>Failed</code> with <code>Error</code> = the exception message if any required step threw. Each stage is logged (markdown length, chunk count, total elapsed ms).</li>
       </ul>
 
       <h2>Manual retry</h2>
@@ -721,10 +730,12 @@ flowchart TD
       <div class="table-wrap"><table>
         <thead><tr><th>Service</th><th>Role</th></tr></thead>
         <tbody>
-          <tr><td><code>ChatService</code></td><td>Orchestrates one full turn end-to-end (<code>StreamAnswerAsync</code>)</td></tr>
-          <tr><td><code>VectorSearchService</code></td><td>Two-stage retrieval: document-level tag pre-filter, then chunk-level search</td></tr>
-          <tr><td><code>PromptBuilder</code></td><td>Filters chunks by relevance threshold, renders context + confidence framing, holds static system instructions</td></tr>
-          <tr><td><code>SessionService</code> / <code>ISessionCache</code></td><td>Persists messages, caches the session entity and its message list</td></tr>
+          <tr><td><code>ChatService</code> (<code>IChatService</code>)</td><td>Orchestrates one full turn end-to-end (<code>StreamAnswerAsync</code>); knows nothing about pgvector, prompt wording, or provider options</td></tr>
+          <tr><td><code>VectorSearchService</code> (<code>IVectorSearchService</code>)</td><td>Two-stage retrieval from a raw embedding (<code>SearchSimilarChunksAsync</code>): document-level tag pre-filter, then chunk-level search</td></tr>
+          <tr><td><code>PromptBuilder</code> (<code>IPromptBuilder</code>, singleton)</td><td><code>BuildTurnContext</code>: filters chunks by relevance threshold, renders context + confidence framing. <code>BuildConversation</code>: budget-trimmed history + context-grounded question. Holds <code>StaticInstructions</code> and <code>NoContextAnswer</code></td></tr>
+          <tr><td><code>TurnContext</code></td><td>Rendered context text + surviving chunks; <code>ToCitations()</code> groups them into per-document citations</td></tr>
+          <tr><td><code>AIAgent</code> (singleton)</td><td><code>Microsoft.Agents.AI</code> agent over the Ollama <code>IChatClient</code>, built once in <code>ServiceCollectionExtensions</code> with the static instructions, <code>MaxOutputTokens</code> and Ollama <code>num_ctx</code></td></tr>
+          <tr><td><code>SessionService</code> / <code>ISessionCache</code></td><td>Persists messages, caches the session entity and its per-session message list; also generates session titles</td></tr>
         </tbody>
       </table></div>
 
@@ -732,38 +743,49 @@ flowchart TD
 sequenceDiagram
     participant U as Client (SSE)
     participant CS as ChatService
+    participant SS as SessionService
     participant EG as OllamaEmbeddingGenerator
     participant VS as VectorSearchService
     participant PG as Postgres + pgvector
     participant PB as PromptBuilder
-    participant AI as AIAgent (MAF) / Ollama phi4-mini
+    participant AI as AIAgent (Microsoft.Agents.AI) / Ollama phi4-mini
 
-    U->>CS: POST /sessions/{id}/messages
-    CS->>PG: persist raw user message
+    U->>CS: POST /sessions/{id}/messages { content }
+    CS->>SS: GetMessagesAsync (cached prior messages)
     CS->>EG: embed(question)
     EG-->>CS: query vector (768-d)
-    CS->>VS: SearchAsync(queryVector)
+    CS->>VS: SearchSimilarChunksAsync(queryVector)
     VS->>PG: tag pre-filter (coarse, top 10 docs)
-    VS->>PG: chunk search scoped to candidates (top K=5)
+    VS->>PG: chunk search scoped to candidates (top K=10)
     VS-->>CS: ChunkSearchResult[]
     CS->>PB: BuildTurnContext(chunks)
     alt no chunk clears RelevanceThreshold
         PB-->>CS: null
-        CS->>PG: persist canned "not found" answer + searchTokens
-        CS-->>U: done event, noContext=true, searchTokens (no LLM call)
+        CS->>SS: persist user question + canned NoContextAnswer (with searchTokens)
+        CS-->>U: done event, noContext=true, searchTokens (no LLM call made)
     else at least one chunk survives
-        PB-->>CS: rendered context + confidence framing
-        CS->>CS: rebuild trimmed history from Messages table
-        CS->>AI: RunStreamingAsync(history + question + context)
+        PB-->>CS: TurnContext (rendered context + chunks)
+        CS->>PB: BuildConversation(prior messages, context, question)
+        PB-->>CS: trimmed history + context-grounded question
+        CS->>AI: RunStreamingAsync(messages) on a fresh AgentSession
         AI-->>CS: streamed tokens
         CS-->>U: token events (SSE), forwarded live
-        CS->>CS: group surviving chunks by source document → citations
-        CS->>PG: persist full assembled answer + citations + token usage
+        CS->>CS: TurnContext.ToCitations()
+        CS->>SS: persist user question, then answer + citations + token usage
         CS-->>U: done event with citations[], promptTokens, completionTokens, searchTokens
     end
       </div></div>
+      <p>The user's question is written to the database <strong>only once the turn succeeds</strong> (together with the answer, or with the canned no-context reply). A failed or cancelled stream leaves nothing behind — the endpoint emits an SSE <code>error</code> event (or just stops on disconnect), and a retry from the client doesn't duplicate the question.</p>
+
+      <h2>Prompt construction</h2>
+      <ul>
+        <li><strong>System instructions</strong> (<code>PromptBuilder.StaticInstructions</code>, set once on the agent): answer strictly from the provided context, say "don't know" rather than use outside knowledge, don't mention file names/sources/relevance scores (the UI shows sources as badges), and format answers in Markdown (bold key terms, lists for steps, fenced code blocks with a language tag).</li>
+        <li><strong>Turn context</strong> (<code>BuildTurnContext</code>): chunks with <code>Distance &lt;= RelevanceThreshold</code> survive (in retrieval order, closest first). A confidence line is picked from their average distance — <code>≤0.2</code> "directly answer", <code>≤0.35</code> "relevant", otherwise "may be loosely related. Answer cautiously." — followed by a synthesis line (multiple sources: "Synthesise information across these documents: …"; one source: "Answer based on: …") and each excerpt under a <code>--- [fileName] ---</code> header.</li>
+        <li><strong>Conversation</strong> (<code>BuildConversation</code>): prior messages are walked newest-first against a character budget of <code>MaxHistoryTokens × 4</code>; the first message that would overflow it stops the walk (older messages are dropped). The final user message is <code>{context}\n\nQuestion: {question}</code>.</li>
+      </ul>
 
       <h2>Chunking &amp; embedding, briefly</h2>
+      <p>Chunking (<code>ChunkingService</code>) is pure string processing, no embedding calls involved: split markdown by header (<code>#</code>/<code>##</code>/<code>###</code>) so a chunk never straddles two sections, split each section into sentences, greedily pack sentences up to <code>MaxChunkChars</code>, merge chunks under <code>MinChunkChars</code> into the next one (a short tail folds into the previous), then prefix each chunk (except a section's first) with the last sentence of the previous chunk as a cheap one-sentence overlap. See <strong>04 · Ingestion Pipeline</strong> for where this runs in the write path.</p>
       <p>Embeddings come from <code>nomic-embed-text</code> via Ollama (768 dimensions, matching the <code>vector(768)</code> Postgres columns) at three call sites: per chunk at ingestion (batched ×5), per question at query time, and per document as a tag centroid used for the coarse pre-filter below.</p>
       <div class="callout warn">
         <strong>Cosine distance, not similarity</strong> is what's stored and thresholded
@@ -773,26 +795,31 @@ sequenceDiagram
       </div>
 
       <h2>Citations &amp; token accounting</h2>
-      <p>Once streaming finishes, <code>ChatService</code> groups the surviving chunks by <code>(DocumentId, FileName)</code> and turns each group into a citation — <code>Relevance = 1 - min(Distance)</code> across that document's chunks, sorted descending. Citations persist as <code>MessageCitation</code> rows (<code>SetNull</code> if the source document is later deleted) and are returned in both the SSE <code>done</code> event and <code>GET /sessions/{id}/messages</code>. Token usage is tracked across all three call sites — <code>SearchTokens</code> (question embedding), <code>PromptTokens</code>/<code>CompletionTokens</code> (chat completion) — all nullable depending on what the underlying provider reports.</p>
+      <p>Once streaming finishes, <code>TurnContext.ToCitations()</code> groups the surviving chunks by <code>(DocumentId, FileName)</code> and turns each group into a citation — <code>Relevance = 1 - min(Distance)</code> across that document's chunks, sorted descending. Citations persist as <code>MessageCitation</code> rows (<code>SetNull</code> if the source document is later deleted) and are returned in both the SSE <code>done</code> event and <code>GET /sessions/{id}/messages</code>. Token usage is tracked across both query-time model calls — <code>SearchTokens</code> (question embedding), <code>PromptTokens</code>/<code>CompletionTokens</code> (chat completion) — all nullable depending on what the underlying provider reports.</p>
 
       <h2>Why this matters architecturally</h2>
       <ul>
         <li><strong>The "no context" path never calls the LLM.</strong> Enforced in code, not just requested via the system prompt — the model is architecturally incapable of hallucinating an answer when retrieval comes up empty.</li>
-        <li><strong>Conversation history lives only in the <code>Messages</code> table.</strong> No persisted agent/thread object — every turn creates a fresh agent session and replays a character-budget-trimmed slice of prior messages. Retrieved chunks are appended only to the current turn's prompt, never written back into history.</li>
+        <li><strong>Conversation history lives only in the <code>Messages</code> table.</strong> No persisted agent/thread object — every turn creates a fresh agent session and replays a character-budget-trimmed slice of prior messages (read through the in-process session cache). Retrieved chunks are appended only to the current turn's prompt, never written back into history.</li>
         <li><strong>Retrieval is global, not session-scoped.</strong> A question in any conversation searches the entire document corpus; sessions only group the transcript.</li>
       </ul>
 
+      <h2>Session title generation</h2>
+      <p>Titles are generated <strong>outside</strong> the chat stream: after a reply completes, the UI calls <code>POST /sessions/{id}/title</code> while the session still has its default title. <code>SessionService.GenerateTitleAsync</code> is a no-op unless the title still starts with <code>New Conversation</code> and the session has at least 4 messages. It sends the chat <code>IChatClient</code> (not the RAG agent) a short transcript — referenced document names, then each message truncated to 500 chars, capped at 3000 chars total — with instructions to reply with a 3–6 word title. The first line of the reply is stripped of quotes/markdown and trailing punctuation, capped at 100 chars, and saved via <code>RenameSessionAsync</code>; an empty result leaves the title unchanged.</p>
+
       <h2>RagOptions — query-time tuning knobs</h2>
+      <p><code>Rag:</code> section in <code>appsettings.json</code> (values below are both the code defaults and the shipped config).</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Option</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>TopK</code></td><td class="mono">5</td><td>Chunks returned by the fine-grained search</td></tr>
+          <tr><td><code>TopK</code></td><td class="mono">10</td><td>Chunks returned by the fine-grained search</td></tr>
           <tr><td><code>TagMatchThreshold</code></td><td class="mono">0.3</td><td>Cosine-distance ceiling for the coarse document pre-filter</td></tr>
-          <tr><td><code>RelevanceThreshold</code></td><td class="mono">0.5</td><td>Cosine-distance ceiling below which a chunk may be used</td></tr>
+          <tr><td><code>RelevanceThreshold</code></td><td class="mono">0.5</td><td>Cosine-distance ceiling at or below which a chunk may be used in the answer</td></tr>
           <tr><td><code>MaxHistoryTokens</code></td><td class="mono">3500</td><td>Rough (chars/4) budget for replayed conversation history</td></tr>
-          <tr><td><code>ReservedAnswerTokens</code></td><td class="mono">1024</td><td>Reserved output budget, pinned as <code>MaxOutputTokens</code></td></tr>
+          <tr><td><code>ReservedAnswerTokens</code></td><td class="mono">1024</td><td>Output budget, applied as the default <code>MaxOutputTokens</code> on the agent's chat client at DI setup</td></tr>
         </tbody>
       </table></div>
+      <p><code>MinChunkChars</code> (300) and <code>MaxChunkChars</code> (2500) live in the same class but only affect ingestion. <code>Ollama:NumCtx</code> (default 8192) is passed to Ollama as <code>num_ctx</code> on every agent call, alongside <code>Ollama:ChatModel</code> (<code>phi4-mini</code>) and <code>Ollama:EmbeddingModel</code> (<code>nomic-embed-text</code>).</p>
     </section>
 
     <!-- ============ 06 PERSISTENCE & INFRA ============ -->
@@ -802,7 +829,7 @@ sequenceDiagram
       <p class="lede">The datastore, migrations, containerization, logging, and caching that hold the app up.</p>
 
       <h2>Database</h2>
-      <p>Single PostgreSQL instance, schema <code>rag</code>, with the <code>pgvector</code> extension for similarity search. <code>AppDbContext</code> also registers a <strong>native Postgres enum</strong> <code>rag.message_role</code> (<code>user</code>, <code>assistant</code>) rather than a string/int column — invalid values are impossible at the database layer, not just the application layer.</p>
+      <p>Single PostgreSQL instance, schema <code>rag</code>, with the <code>pgvector</code> extension for similarity search. <code>AppDbContext</code> also registers a <strong>native Postgres enum</strong> <code>rag.message_role</code> (<code>user</code>, <code>assistant</code>; mapped for Npgsql in <code>AppDbContext.ConfigureProvider</code>, alongside <code>UseVector()</code>) rather than a string/int column — invalid values are impossible at the database layer, not just the application layer.</p>
 
       <h2>Migrations</h2>
       <p>Standard <strong>EF Core Migrations</strong> (<code>Document-Rag.Services/Infrastructure/Migrations/</code>):</p>
@@ -812,14 +839,14 @@ sequenceDiagram
         <li><code>AddMessageCitations</code> — adds the <code>MessageCitation</code> table (<code>MessageId</code> FK cascade, <code>DocumentId</code> FK <code>SetNull</code>, <code>FileName</code>, <code>Relevance</code>).</li>
         <li><code>AddMessageSearchTokens</code> — adds nullable <code>SearchTokens</code> to <code>Message</code>.</li>
       </ul>
-      <p>Migrations run automatically at API startup (<code>DatabaseConfiguration.MigrateDatabaseAsync</code>, gated by <code>MigrateDbOnStart: true</code>). An <code>AppDbContextFactory</code> lets <code>dotnet ef</code> tooling construct the context without full DI, for generating new migrations locally.</p>
+      <p>Migrations run automatically at API startup (<code>DatabaseConfiguration.MigrateDatabaseAsync</code>, gated by <code>MigrateDbOnStart: true</code>). An <code>AppDbContextFactory</code> lets <code>dotnet ef</code> tooling construct the context without full DI (connection string taken from the first CLI argument), for generating new migrations locally.</p>
       <div class="callout">This replaced an earlier hand-rolled console app (<strong>Document-Rag.Migrator</strong>) that ran raw <code>.sql</code> scripts. See <strong>07 · Design Decisions</strong>.</div>
 
       <h2>docker-compose.yml</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Service</th><th>Image</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432, healthcheck via <code>pg_isready</code>.</td></tr>
+          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
         </tbody>
       </table></div>
       <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). There is no API container and no reverse proxy — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
@@ -827,13 +854,15 @@ sequenceDiagram
       <h2>Logging</h2>
       <ul>
         <li><code>LogBroadcaster</code> (singleton) — bounded ring buffer (last 1000 entries) + a map of live SSE subscribers (each bounded at 256, drop-oldest), monotonic sequence numbers.</li>
-        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired alongside console and rolling-daily-file sinks, republishing every log event into <code>LogBroadcaster</code>. Chat/session log calls use <code>{SessionId}</code>/<code>{SessionName}</code> structured templates; when present, the sink lifts those onto <code>LogEntry.SessionId</code>/<code>SessionName</code> so the Logs page can filter by conversation.</li>
+        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired in <code>LoggingConfiguration.AddSerilogLogging</code> alongside console and rolling-daily-file (<code>logs/log-.txt</code>) sinks, republishing every log event into <code>LogBroadcaster</code>. Chat/session log calls (in <code>ChatService</code>, <code>SessionService</code> and the chat SSE endpoint) use <code>{SessionId}</code> (and, in <code>SessionService</code>, <code>{SessionName}</code>) structured templates; when present, the sink lifts those onto <code>LogEntry.SessionId</code>/<code>SessionName</code> so the Logs page can filter by conversation.</li>
+        <li>Levels come from the <code>Serilog</code> section of <code>appsettings.json</code>: <code>Information</code> by default, with <code>Microsoft.AspNetCore</code>, <code>Microsoft.EntityFrameworkCore.Database.Command</code> and <code>System.Net.Http.HttpClient</code> overridden to <code>Warning</code> to keep the stream readable.</li>
+        <li>What gets logged: request method/path/status/duration (<code>RequestLoggingMiddleware</code>), 4xx rejections as warnings and 5xx as errors (<code>ExceptionHandlingMiddleware</code>), chat stages (history size, chunks kept, first-token latency, token usage, total time), SSE client disconnects and stream failures, ingestion stages and timing, and degraded health checks.</li>
         <li>Exposed via <code>GET /logs/stream</code> (SSE, replay-then-live) and <code>GET /logs?since=</code> (cursor polling).</li>
       </ul>
       <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer and subscriber set — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
 
       <h2>Caching</h2>
-      <p><code>ISessionCache</code> (<code>SessionCacheService</code>) wraps <code>IMemoryCache</code> and caches two things per session: the <code>Session</code> entity (<code>session:{id}</code>) and its message list (<code>messages:{id}</code>). Every mutating <code>SessionService</code> operation (create, rename, delete, add message) updates or invalidates both keys. No Redis, no distributed cache.</p>
+      <p><code>ISessionCache</code> (<code>SessionCacheService</code>) wraps <code>IMemoryCache</code> and caches two things per session: the <code>Session</code> entity (<code>session:{id}</code>) and its message list (<code>messages:{id}</code>), via <code>GetOrLoadSessionAsync</code>/<code>GetOrLoadMessagesAsync</code>/<code>SetSession</code>/<code>Invalidate</code>, with a 1-day expiry (sliding for loaded entries). Mutating <code>SessionService</code> operations keep it in sync: create/rename (and title generation, which renames) overwrite <code>session:{id}</code>; add-message appends to the cached message list and refreshes the session entry; delete invalidates both keys. No Redis, no distributed cache.</p>
     </section>
 
     <!-- ============ 07 DESIGN DECISIONS ============ -->
@@ -883,6 +912,26 @@ sequenceDiagram
       </div>
 
       <div class="decision">
+        <h3>Persist a chat turn only after it succeeds vs. saving the question up front</h3>
+        <div class="chosen">CHOSEN → ChatService writes the user question and the assistant answer together, after the stream completes (or with the canned reply on the no-context path)</div>
+        <p>Alternative considered: persist the question as soon as the request arrives (the previous behaviour).</p>
+        <div class="tradeoff-grid">
+          <div class="pro"><span class="label">Pros</span>A failed or cancelled reply leaves no orphaned question in the transcript, and a client retry doesn't store the question twice. History for the turn is a snapshot of the cached list taken before the turn, so the current question is never replayed to the model as history too.</div>
+          <div class="con"><span class="label">Cons</span>A server crash mid-stream loses the question entirely (nothing to recover or show). The question's <code>CreatedAt</code> is the time of the save, not of the request.</div>
+        </div>
+      </div>
+
+      <div class="decision">
+        <h3>Session title generation: separate endpoint vs. inside the chat stream</h3>
+        <div class="chosen">CHOSEN → POST /sessions/{id}/title, called by the UI after a reply; GenerateTitleAsync summarises the conversation (4+ messages) with a plain IChatClient call</div>
+        <p>Alternative considered: generate the title as a side step of the chat turn (the previous behaviour).</p>
+        <div class="tradeoff-grid">
+          <div class="pro"><span class="label">Pros</span>The chat stream only does RAG — no extra LLM call delaying the <code>done</code> event or failing the turn. Titles come from a real exchange (several messages, referenced document names) rather than the first question alone. Idempotent no-op once titled, so the client can call it freely.</div>
+          <div class="con"><span class="label">Cons</span>One more round-trip and LLM call driven by the client; if the UI never calls it, the session keeps its default title. (Inside the stream would need no extra endpoint, but couples chat latency and failure modes to a cosmetic feature.)</div>
+        </div>
+      </div>
+
+      <div class="decision">
         <h3>In-process caching vs. Redis</h3>
         <div class="chosen">CHOSEN → IMemoryCache-backed ISessionCache, no distributed cache</div>
         <p>For a single-instance, single-user local app, a distributed cache buys nothing but an extra moving part. If this app ever needs to run as more than one instance, this — along with the in-process log broadcaster and ingestion queue — is the first thing that would need to move to shared infrastructure.</p>
@@ -903,7 +952,17 @@ sequenceDiagram
       <div class="decision">
         <h3>Chat and embedding models: Ollama-only, via Microsoft.Extensions.AI</h3>
         <div class="chosen">CHOSEN → IEmbeddingGenerator / IChatClient abstractions, backed today only by Microsoft.Extensions.AI.Ollama</div>
-        <p>Keeps provider swap-out plausible without touching call sites, even though no other provider is wired up. The real hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> Postgres columns. Swapping the embedding model later is a migration, not a config change.</p>
+        <p>Keeps provider swap-out plausible without touching call sites, even though no other provider is wired up. Provider-specific model options (<code>MaxOutputTokens</code> from <code>ReservedAnswerTokens</code>, Ollama's <code>num_ctx</code>) are configured once on the agent's chat-client pipeline in <code>ServiceCollectionExtensions</code>, and <code>ChatService</code> depends only on <code>IVectorSearchService</code>, <code>IPromptBuilder</code>, <code>ISessionService</code>, the embedding generator and the <code>AIAgent</code> — so retrieval, prompt wording, storage and the LLM stay independently replaceable. The real hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> Postgres columns. Swapping the embedding model later is a migration, not a config change.</p>
+      </div>
+
+      <div class="decision">
+        <h3>Frontend: in-house router and native inputs vs. routing/UI libraries</h3>
+        <div class="chosen">CHOSEN → small History-API router on useSyncExternalStore (lib/router.ts, components/Link.tsx, lib/matchPath.ts), native file input + drag events, the app's own ThemeProvider</div>
+        <p>Alternative considered: <code>react-router</code>, <code>react-dropzone</code> and <code>next-themes</code> (all previously installed).</p>
+        <div class="tradeoff-grid">
+          <div class="pro"><span class="label">Pros</span>Entry chunk dropped from 522 kB to 432 kB. The app has a handful of flat routes, so a full router's loaders, nested layouts and data APIs went unused. Fewer dependencies to upgrade and audit. Fixed a real bug: <code>next-themes</code>' provider was never mounted, so toasts ignored the theme toggle; the toaster now reads the app's own provider.</div>
+          <div class="con"><span class="label">Cons</span>No nested routes, route loaders, scroll restoration or blockers — anything beyond path matching has to be written by hand. Drag-and-drop edge cases (e.g. directory drops, MIME sniffing) that <code>react-dropzone</code> handles are not covered.</div>
+        </div>
       </div>
     </section>
 
@@ -914,67 +973,99 @@ sequenceDiagram
       <p class="lede"><code>src/Frontend/document-rag-ui</code> — a separate Vite/React project, the UI for chatting with documents, managing uploads, and observing the backend (logs, health).</p>
 
       <div class="chips">
-        <span class="chip">React 19</span>
-        <span class="chip">react-router v8</span>
+        <span class="chip">React 19.3</span>
+        <span class="chip">TypeScript 7</span>
+        <span class="chip">In-house router</span>
         <span class="chip">Vite 8</span>
         <span class="chip">React Compiler</span>
         <span class="chip">Tailwind v4</span>
         <span class="chip">shadcn/ui</span>
-        <span class="chip">react-dropzone</span>
-        <span class="chip">react-markdown</span>
+        <span class="chip">react-markdown + rehype-highlight</span>
+        <span class="chip">Geist</span>
       </div>
 
       <h2>Stack notes</h2>
       <ul>
-        <li><strong>Vite 8</strong> with the React Compiler enabled — no manual <code>useMemo</code>/<code>useCallback</code> idiom required for this codebase's components.</li>
-        <li><strong>Tailwind v4</strong> + <strong>shadcn/ui</strong> — components are copied-in, editable source files (not an installed dependency), the standard shadcn/ui approach.</li>
+        <li><strong>React 19.3</strong> + <strong>TypeScript 7</strong>, with a small in-house router built on the History API: <code>src/lib/router.ts</code> (<code>usePathname</code> via <code>useSyncExternalStore</code> on <code>popstate</code>; <code>navigate</code> = <code>history.pushState</code> + a synthetic <code>popstate</code>), <code>src/components/Link.tsx</code> (an <code>&lt;a&gt;</code> that navigates client-side; modified/middle clicks fall through to the browser), and <code>src/lib/matchPath.ts</code> for <code>/chat/:sessionId</code>-style params. It replaced react-router to cut ~90 kB from the entry chunk — the app only needs path matching and links, no loaders/actions/blocking.</li>
+        <li><strong>Vite 8</strong> with the React Compiler enabled (<code>reactCompilerPreset()</code> from <code>@vitejs/plugin-react</code>, run through <code>@rolldown/plugin-babel</code>; backed by <code>babel-plugin-react-compiler</code>) — no manual <code>useMemo</code>/<code>useCallback</code> idiom required for this codebase's components.</li>
+        <li><strong>Tailwind v4</strong> (<code>@tailwindcss/vite</code>) + <strong>shadcn/ui</strong> built on <code>@base-ui/react</code>, <code>class-variance-authority</code>, <code>clsx</code>/<code>tailwind-merge</code> — components are copied-in, editable source files (not an installed dependency), the standard shadcn/ui approach.</li>
+        <li><code>react-markdown</code> + <code>remark-gfm</code> + <code>rehype-highlight</code> render assistant replies (styled with <code>@tailwindcss/typography</code>; <code>hljs-*</code> token colors for light and dark live in <code>index.css</code>); they live in the lazily loaded <code>MarkdownContent</code> chunk.</li>
+        <li>Font: bundled Geist (<code>@fontsource-variable/geist</code>, imported in <code>index.css</code>), no external font requests.</li>
+        <li><code>sonner</code> (toasts), <code>lucide-react</code> (icons). Theming and drag-and-drop upload are in-house — no <code>next-themes</code>/<code>react-dropzone</code>.</li>
         <li>No state-management library — local component/hook state only. Matches the app's scope: a handful of pages, no complex shared client state.</li>
+        <li>Lint: <code>oxlint</code> (<code>.oxlintrc.json</code>: react/typescript/oxc plugins, <code>rules-of-hooks</code> as error, <code>only-export-components</code> as warn — turned off for the generated <code>src/components/ui/**</code>).</li>
       </ul>
 
+      <h2>Scripts</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Script</th><th>Command</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">npm run dev</td><td><code>vite</code></td><td>Dev server on <code>:5173</code> with the <code>/api</code> proxy</td></tr>
+          <tr><td class="mono">npm run build</td><td><code>tsc -b &amp;&amp; vite build</code></td><td>Type-check, then production bundle to <code>dist/</code></td></tr>
+          <tr><td class="mono">npm run lint</td><td><code>oxlint</code></td><td>Lint</td></tr>
+          <tr><td class="mono">npm run preview</td><td><code>vite preview</code></td><td>Serve the built bundle</td></tr>
+          <tr><td class="mono">npm test</td><td><code>node --test src/**/*.test.ts</code></td><td>Node's built-in test runner (native TS type stripping, no test framework); currently <code>src/lib/matchPath.test.ts</code></td></tr>
+        </tbody>
+      </table></div>
+
       <h2>Routes</h2>
+      <p><code>main.tsx</code> renders <code>ThemeProvider</code> → <code>RootLayout</code> + <code>Toaster</code>. <code>RootLayout</code> resolves the current route with <code>useCurrentRoute()</code> (first match in the route table in <code>src/routes.ts</code>, else <code>NotFoundPage</code>) and renders its page inside a <code>&lt;Suspense&gt;</code> — each page is <code>React.lazy</code>-loaded, so it ships as its own chunk. Pages receive <code>PageProps</code> (<code>params</code>, <code>onReplyCompleted</code>).</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Route</th><th>Page</th><th>Purpose</th></tr></thead>
         <tbody>
           <tr><td class="mono">/</td><td>ChatPage</td><td>New / default chat</td></tr>
           <tr><td class="mono">/chat/:sessionId</td><td>ChatPage</td><td>A specific conversation</td></tr>
-          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, retry, delete documents</td></tr>
+          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, delete documents</td></tr>
           <tr><td class="mono">/logs</td><td>LogsPage</td><td>Live backend log stream</td></tr>
           <tr><td class="mono">/health</td><td>HealthPage</td><td>DB / embedding model / chat model status</td></tr>
+          <tr><td class="mono">anything else</td><td>NotFoundPage</td><td>"Page not found" screen with the bad path and a link back to chat</td></tr>
         </tbody>
       </table></div>
 
       <h2>Layout</h2>
       <div class="diagram"><div class="mermaid">
 flowchart TD
-    RootLayout --> Header["Header: brand, nav links, dark-mode toggle, mobile menu"]
+    RootLayout --> Header["Header markup (inline in RootLayout.tsx):<br/>brand, nav links, dark-mode toggle, mobile menu"]
     RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
-    RootLayout --> Outlet["Router outlet → current page"]
+    RootLayout --> Outlet["useCurrentRoute() → current page"]
     Sidebar -->|"useSessions, lifted to RootLayout"| Outlet
       </div></div>
-      <p><code>useSessions</code> (session list state — select/rename/delete) lives at the <code>RootLayout</code> level, above the router outlet, and is threaded down into <code>Sidebar</code> — this is why renaming or deleting a session from the sidebar is reflected immediately regardless of which page is open.</p>
+      <p><code>useSessions</code> (session list state — select/rename/delete) lives at the <code>RootLayout</code> level, above the rendered page, and is threaded down into <code>Sidebar</code> — this is why renaming or deleting a session from the sidebar is reflected immediately regardless of which page is open. Its <code>generateTitle</code> is passed to pages as <code>onReplyCompleted</code>: after a chat reply finishes, a session still titled <code>New Conversation…</code> gets an LLM-generated title (<code>POST /sessions/{id}/title</code>) and the list refreshes. Deleting the open session navigates back to <code>/</code>.</p>
 
       <h2>Talking to the backend</h2>
       <ul>
         <li><code>vite.config.ts</code> proxies <code>/api/*</code> to <code>http://localhost:5240</code>, stripping the prefix — no CORS workarounds, no hardcoded absolute backend URL.</li>
-        <li>Most services go through a shared <code>http()</code> helper in <code>services/http.ts</code>.</li>
-        <li><code>messageService.ts</code>'s <code>send()</code> is the exception: it can't use <code>EventSource</code> (GET-only), so it issues a raw <code>fetch(POST ...)</code> and manually reads the <code>text/event-stream</code> body — splitting on double-newline, stripping the <code>data:</code> prefix, JSON-parsing each event as it arrives.</li>
+        <li>Most services (<code>healthService.ts</code>, <code>documentService.ts</code>, <code>sessionService.ts</code>, <code>messageService.list</code>, <code>logService.since</code>) go through a shared <code>http()</code> helper in <code>services/http.ts</code>, which throws with the backend's <code>{ error }</code> message on non-2xx. Two exceptions besides streaming chat: <code>documentService.upload</code> uses <code>XMLHttpRequest</code> (for upload progress events), and <code>logService.stream</code> uses <code>EventSource</code> on <code>GET /api/logs/stream</code>.</li>
+        <li><code>messageService.ts</code>'s <code>send()</code> is the exception: it can't use <code>EventSource</code> (GET-only), so it issues a raw <code>fetch(POST ...)</code> and manually reads the <code>text/event-stream</code> body — splitting on double-newline, stripping the <code>data:</code> prefix, JSON-parsing each event (<code>{type:"token"}</code> / <code>{type:"done", ...}</code>; an <code>{type:"error"}</code> event throws) as it arrives.</li>
       </ul>
 
       <h2>Chat streaming UX</h2>
+      <p><code>useMessages.ts</code> tags its state with the session it belongs to, and everything the hook returns (<code>messages</code>, <code>loading</code>, <code>sending</code>, <code>failedContent</code>) is derived for the <em>current</em> session. The initial message load is cancelled on session change, and stream updates are applied only if their session is still the loaded one — so switching conversations mid-stream never shows another session's messages or leaks its tokens. <code>ChatPage</code> keys <code>MessageList</code> by session so its scroll-follow state resets per conversation.</p>
       <ol>
         <li>On send, the user's message and an empty placeholder assistant message are appended optimistically (negative local IDs), before the server responds.</li>
-        <li>The <code>onToken</code> callback appends streamed text to that placeholder as tokens arrive — an empty assistant bubble renders as a 3-dot typing indicator, then switches to markdown rendering once content exists.</li>
+        <li>The <code>onToken</code> callback appends streamed text to that placeholder as tokens arrive — an empty assistant bubble renders as a 3-dot typing indicator, then renders content through the lazily loaded <code>MarkdownContent</code> (Suspense fallback: the same text as a plain pre-wrapped paragraph). <code>MessageList</code> auto-scrolls only while the user is near the bottom, otherwise shows a "Jump to latest" button.</li>
         <li><code>onDone</code> replaces the placeholder's local ID with the real server <code>messageId</code> and attaches <code>citations</code> and token counts (<code>promptTokens</code>/<code>completionTokens</code>/<code>searchTokens</code>). <code>MessageBubble</code> renders citations as source badges (filename + relevance %) below the answer, plus a combined token-usage footer.</li>
+        <li>On failure the optimistic pair is removed, a toast is shown, and <code>ChatPage</code> shows a "Message failed to send" banner with a Retry button (<code>retryLastMessage</code>).</li>
       </ol>
 
       <h2>Documents UX</h2>
-      <p><code>DocumentsPage</code> tracks in-flight upload progress alongside the persisted document list, and pages through the backend's paginated <code>/documents</code> endpoint (loads page 1 up front, exposes <code>hasMore</code>/<code>loadMore</code> for the rest). While any document is <code>Pending</code>/<code>Processing</code> it polls every 2s so status transitions show up without a manual refresh. In-progress uploads (name + progress bar) render above completed documents (status icon, tag badges, hover-reveal delete), with a hover-reveal retry action and inline error message for <code>Failed</code> documents. This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
+      <p><code>DocumentUpload.tsx</code> is a native <code>&lt;input type="file" multiple&gt;</code> inside a <code>&lt;label&gt;</code> plus <code>dragover</code>/<code>dragleave</code>/<code>drop</code> handlers on the card; files are filtered client-side to <code>.pdf</code>/<code>.docx</code>/<code>.txt</code>/<code>.md</code> and each is uploaded separately.</p>
+      <p><code>DocumentsPage</code> → <code>useDocuments()</code> tracks in-flight upload progress alongside the persisted document list, and pages through the backend's paginated <code>/documents</code> endpoint (loads page 1 up front, exposes <code>hasMore</code>/<code>loadMore</code> for the rest). While any document is <code>Pending</code>/<code>Processing</code> it polls every 2s so status transitions show up without a manual refresh. In-progress uploads (name + progress bar) render above completed documents (status icon, tag badges, hover-reveal delete), with a hover-reveal retry action and inline error message for <code>Failed</code> documents (<code>retryDocument</code> → <code>POST /documents/{id}/retry</code>). This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
 
       <h2>Sessions pagination</h2>
       <p><code>useSessions()</code> mirrors the same pattern for <code>/sessions</code>: loads the first page, exposes <code>hasMore</code>/<code>loadMore</code> to fetch and append subsequent pages.</p>
 
       <h2>Logs UX</h2>
-      <p><code>LogsPage</code> derives the set of distinct sessions present in the buffered log stream and renders one filter button per session alongside the log-level filters, so a chat turn's output can be isolated from the rest of the stream.</p>
+      <p><code>LogsPage</code> subscribes to the SSE log stream (<code>EventSource</code>), keeping the newest 1000 entries in memory (with a Clear button). It derives the set of distinct sessions present in the buffered log stream (<code>sessionId</code>/<code>sessionName</code> on <code>LogEntry</code>) and renders one filter button per session alongside the log-level filters, so a chat turn's output can be isolated from the rest of the stream.</p>
+
+      <h2>Theming</h2>
+      <p><code>components/theme-provider.tsx</code> holds <code>light | dark | system</code> in React context (default <code>system</code>, persisted to <code>localStorage</code> under <code>document-rag-theme</code>) and applies the resolved <code>light</code>/<code>dark</code> class to <code>&lt;html&gt;</code>; Tailwind's <code>dark</code> variant keys off that class. <code>useTheme()</code> (<code>lib/theme.ts</code>) reads it — used by <code>mode-toggle.tsx</code> (header dropdown) and the sonner <code>Toaster</code> wrapper (<code>components/ui/sonner.tsx</code>).</p>
+
+      <h2>Initial-fetch cancellation</h2>
+      <p>Effects that fetch on mount (<code>useSessions</code>, <code>useMessages</code>, <code>HealthPage</code>) use a <code>cancelled</code> flag in the effect cleanup so a late response can't set state after unmount or a session switch (and StrictMode's double-mount doesn't double-apply results).</p>
+
+      <h2>Design-system note</h2>
+      <p><code>components/ui/*</code> is the standard shadcn/ui generated set (alert-dialog, badge, button, card, dialog, dropdown-menu, input, progress, scroll-area, separator, sheet, skeleton, sonner, textarea, tooltip) — copied-in, editable components, not an installed dependency.</p>
 
       <footer class="page-footer">
         Generated from <code>Documentation/*.md</code> — the markdown files remain the

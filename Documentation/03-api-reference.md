@@ -3,46 +3,60 @@
 All routes are minimal APIs, mapped by `Endpoints/*.cs` and registered in
 `EndpointConfiguration.MapApiEndpoints()`.
 
+## Error responses
+
+`ExceptionHandlingMiddleware` maps unhandled exceptions to a JSON `{ "error": "..." }`
+body: `DuplicateDocumentException` → **409**, `DocumentConversionException` → **422**,
+`HttpRequestException` (Ollama unreachable) → **503**, anything else → **500**. 4xx
+rejections are logged as warnings, 5xx as errors with the stack trace. Validation
+failures raised directly by endpoints (e.g. bad file type) return **400** with a plain
+string body.
+
 ## Documents (`DocumentEndpoints.cs`)
 
 | Verb | Route | Description |
 |---|---|---|
-| POST | `/documents` | Upload a file (`.pdf`, `.docx`, `.txt`, `.md`; 15MB cap). Hashes + stores it, inserts a `Pending` row, enqueues it for background processing. Returns **201**. |
-| GET | `/documents?page=&pageSize=` | Paginated list of documents — summaries with chunk count, tags, status, `error`. `page` defaults to 1, `pageSize` to 20 (clamped 1–100). Returns a `PagedResponse<DocumentSummary>` (`items`, `page`, `pageSize`, `totalCount`, `totalPages`). |
-| GET | `/documents/{id:long}` | Single document detail (includes `Error`, `ProcessedAt`) or **404**. |
-| GET | `/documents/stats` | Ingestion metrics snapshot — rolling success/fail counts and failure ratio. |
+| POST | `/documents` | Multipart upload (form field `file`; `.pdf`, `.docx`, `.txt`, `.md`; 15MB cap → **400** otherwise). Hashes + stores it, inserts a `Pending` row, enqueues it for background processing. Returns **201** `{ id, fileName, status }`; **409** if identical content is already indexed. |
+| GET | `/documents?page=&pageSize=` | Paginated list of documents, newest first — summaries with chunk count, tags, status, `error`. `page` defaults to 1, `pageSize` to 20 (clamped 1–100). Returns a `PagedResponse<DocumentSummary>` (`items`, `page`, `pageSize`, `totalCount`, `totalPages`). |
+| GET | `/documents/{id:long}` | Single document detail (includes `error`, `processedAt`) or **404**. |
+| GET | `/documents/stats` | Ingestion metrics snapshot — `{ total, succeeded, failed, recentFailureRatio }`. |
 | DELETE | `/documents/{id:long}` | Deletes the document row and its stored file. **204** / **404**. |
-| POST | `/documents/{id:long}/retry` | Re-queues a `Failed` document for processing — resets it to `Pending`, clears `Error`, re-enqueues it. **404** if missing or not currently `Failed`. |
+| POST | `/documents/{id:long}/retry` | Re-queues a `Failed` document for processing — resets it to `Pending`, clears `Error`, re-enqueues it. **204**, or **404** if missing or not currently `Failed`. |
 
 ## Sessions & chat (`SessionEndpoints.cs`)
 
 | Verb | Route | Description |
 |---|---|---|
-| POST | `/sessions` | Create a new chat session. |
-| GET | `/sessions?page=&pageSize=` | Paginated session summaries (title, timestamps, message count, last assistant preview), most recently updated first. Same `PagedResponse<T>` shape as `/documents`. |
-| GET | `/sessions/{sessionId:long}` | Full session detail with all messages, or **404**. |
-| PATCH | `/sessions/{sessionId:long}` | Rename a session (title 1–200 chars). |
-| DELETE | `/sessions/{sessionId:long}` | Delete a session (cascades its messages). |
-| GET | `/sessions/{sessionId:long}/messages` | List messages for a session (each includes `citations` and `searchTokens`), or **404**. |
-| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Streams the answer via SSE. |
+| POST | `/sessions` | Create a new chat session. **201** `{ id, title, createdAt }`. |
+| GET | `/sessions?page=&pageSize=` | Paginated session summaries (`id`, `title`, `createdAt`, `updatedAt`, `messageCount`, `lastMessage` — first 80 chars of the latest assistant reply), most recently updated first. Same `PagedResponse<T>` shape as `/documents`. |
+| GET | `/sessions/{sessionId:long}` | Full session detail (`id`, `title`, `createdAt`, `updatedAt`, `messages`), or **404**. |
+| PATCH | `/sessions/{sessionId:long}` | Rename a session — body `{ title }` (1–200 chars, else **400**). **200** `{ id, title, updatedAt }` / **404**. |
+| POST | `/sessions/{sessionId:long}/title` | Generate a title from the conversation via the chat LLM. Only acts while the session still has its default `New Conversation…` title and has 4+ messages; otherwise returns the session unchanged. **200** `{ id, title, updatedAt }` / **404**. The UI calls this after a reply completes. |
+| DELETE | `/sessions/{sessionId:long}` | Delete a session (cascades its messages). **204** / **404**. |
+| GET | `/sessions/{sessionId:long}/messages` | List messages for a session (`id`, `role`, `content`, `createdAt`, `promptTokens`, `completionTokens`, `citations`, `searchTokens`), or **404**. |
+| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Body `{ content }`. Streams the answer via SSE. |
 
 ### The chat endpoint in detail
 
 `POST /sessions/{sessionId}/messages` is the one non-trivial endpoint — it streams
-Server-Sent Events rather than returning a single JSON body:
+Server-Sent Events (`data: {json}\n\n`, camelCase) rather than returning a single JSON body:
 
 - Zero or more `{"type":"token","content":"..."}` events, one per streamed LLM token.
 - A final event, either:
   - `{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...,"searchTokens":...,"citations":[{"documentId":...,"fileName":...,"relevance":...}]}`
     — `citations` is one entry per distinct source document behind the answer, sorted by
     descending relevance.
-  - `{"type":"done","noContext":true,"messageId":...,"searchTokens":...}` if no chunk
+  - `{"type":"done","messageId":...,"noContext":true,"searchTokens":...}` if no chunk
     cleared the relevance threshold (no LLM call was made in that case; `searchTokens`
     still reflects the question-embedding call).
-- **404** if the session doesn't exist.
-- The request is cancellable — every endpoint threads the request's `CancellationToken`
-  down through the service layer, so a client disconnect (e.g. navigating away mid-stream)
-  stops in-flight retrieval/generation instead of running it to completion unread.
+  - `{"type":"error","message":"Failed to generate a response. Please try again."}` if
+    retrieval or generation throws mid-stream (the status code is already 200 by then).
+    Nothing from the failed turn is persisted.
+- **404** (before any streaming) if the session doesn't exist.
+- The request is cancellable — the document and session endpoints thread the request's
+  `CancellationToken` down through the service layer, so a client disconnect (e.g.
+  navigating away mid-stream) stops in-flight retrieval/generation instead of running it
+  to completion unread; the disconnect is logged and the turn is not persisted.
 
 See [05-rag-query-pipeline.md](05-rag-query-pipeline.md) for what happens between the
 request arriving and the first token being emitted.
@@ -51,7 +65,7 @@ request arriving and the first token being emitted.
 
 | Verb | Route | Description |
 |---|---|---|
-| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and Ollama model availability (`GET /api/tags`) for both the embedding and chat models. |
+| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and Ollama model availability (`GET /api/tags`) for both the embedding and chat models. Logs a warning when any check is degraded. |
 
 Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: {ok, name} }` — consumed directly by the frontend's `HealthPage` (one card per check).
 
@@ -60,7 +74,7 @@ Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: 
 | Verb | Route | Description |
 |---|---|---|
 | GET | `/logs/stream` | SSE stream of `LogEntry` objects (each carries an optional `sessionId`/`sessionName` when the log line originated from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live until the client disconnects. |
-| GET | `/logs?since=` | Polling alternative — returns entries newer than a sequence cursor, plus the current cursor, for clients that can't hold an SSE connection open. |
+| GET | `/logs?since=` | Polling alternative — returns `{ cursor, entries }`: entries newer than a sequence cursor (default 0), plus the current cursor, for clients that can't hold an SSE connection open. |
 
 Both log endpoints read from a single in-process `LogBroadcaster` singleton — see
 [06-persistence-and-infra.md](06-persistence-and-infra.md#logging) for the mechanism and

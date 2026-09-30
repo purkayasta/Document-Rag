@@ -74,6 +74,31 @@ Keeps the stored transcript meaningful on its own (what the user actually typed)
 guarantees each turn re-retrieves fresh context rather than accumulating increasingly
 stale chunks from earlier turns as the conversation grows.
 
+## Persist a chat turn only after it succeeds vs. saving the question up front
+
+**Chosen:** `ChatService` writes the user question and the assistant answer together,
+after the stream completes (or together with the canned reply on the no-context path).
+**Alternative considered:** persist the question as soon as the request arrives (the
+previous behaviour).
+
+| | Pros | Cons |
+|---|---|---|
+| Persist after success (chosen) | A failed or cancelled reply leaves no orphaned question in the transcript, and a client retry doesn't store the question twice. History for the turn is a snapshot of the cached list taken before the turn, so the current question is never replayed to the model as history too. | A server crash mid-stream loses the question entirely (nothing to recover or show). The question's `CreatedAt` is the time of the save, not of the request. |
+| Persist up front | Question survives any downstream failure; ordering timestamps reflect arrival. | Failures leave dangling questions without answers; retries duplicate them unless the client/server dedups. |
+
+## Session title generation: separate endpoint vs. inside the chat stream
+
+**Chosen:** `POST /sessions/{id}/title`, called by the UI after a reply while the session
+still has its default title; `SessionService.GenerateTitleAsync` summarises the
+conversation (4+ messages) with a plain `IChatClient` call.
+**Alternative considered:** generate the title as a side step of the chat turn (the
+previous behaviour).
+
+| | Pros | Cons |
+|---|---|---|
+| Separate endpoint (chosen) | The chat stream only does RAG — no extra LLM call delaying the `done` event or failing the turn. Titles come from a real exchange (several messages, referenced document names) rather than the first question alone. Idempotent no-op once titled, so the client can call it freely. | One more round-trip and LLM call driven by the client; if the UI never calls it, the session keeps its default title. |
+| Inside the stream | No extra endpoint; works for any client automatically. | Couples chat latency and failure modes to a cosmetic feature; ChatService takes on session-management concerns. |
+
 ## In-process caching vs. Redis
 
 **Chosen:** `IMemoryCache`-backed `ISessionCache` (caches both the session entity and its
@@ -120,6 +145,23 @@ SQL you'd write by hand).
 
 Using the abstraction (rather than calling an `OllamaClient` directly everywhere) keeps
 provider swap-out plausible without touching call sites, even though no other provider is
-wired up. The real hard constraint isn't the client abstraction, though — it's that the
+wired up. Provider-specific model options (`MaxOutputTokens` from `ReservedAnswerTokens`,
+Ollama's `num_ctx`) are configured once on the agent's chat-client pipeline in
+`ServiceCollectionExtensions`, and `ChatService` depends only on `IVectorSearchService`,
+`IPromptBuilder`, `ISessionService`, the embedding generator and the `AIAgent` — so
+retrieval, prompt wording, storage and the LLM stay independently replaceable. The real hard constraint isn't the client abstraction, though — it's that the
 embedding dimensionality (768, from `nomic-embed-text`) is baked into the `vector(768)`
 Postgres columns. Swapping the embedding model later is a migration, not a config change.
+
+## Frontend: in-house router and native inputs vs. routing/UI libraries
+
+**Chosen:** a small History-API router built on `useSyncExternalStore` (`lib/router.ts`: `usePathname`, `navigate`;
+`components/Link.tsx`; `lib/matchPath.ts` with a `node:test` check), a native
+`<input type="file">` plus drag events for uploads, and the app's own `ThemeProvider`.
+**Alternative considered:** `react-router`, `react-dropzone` and `next-themes` (all
+previously installed).
+
+| | Pros | Cons |
+|---|---|---|
+| In-house / native (chosen) | Entry chunk dropped from 522 kB to 432 kB. The app has a handful of flat routes, so a full router's loaders, nested layouts and data APIs went unused. Fewer dependencies to upgrade and audit. Fixed a real bug: `next-themes`' provider was never mounted, so toasts ignored the theme toggle; the toaster now reads the app's own provider. | No nested routes, route loaders, scroll restoration or blockers — anything beyond path matching has to be written by hand. Drag-and-drop edge cases (e.g. directory drops, MIME sniffing) that `react-dropzone` handles are not covered. |
+| Libraries | Batteries included, well-documented, familiar to other developers. | Bundle weight and upgrade churn for features this app doesn't use. |

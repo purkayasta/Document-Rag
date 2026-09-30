@@ -43,10 +43,14 @@
   content-hash dedup and live ingestion status (Pending → Processing → Completed/Failed).
 - **Streaming chat**, grounded in your documents via vector search, with per-source
   citations and a relevance-aware "answer directly / cautiously / don't know" framing.
+- **Rich answers** — replies render as Markdown: bold/italic, lists, tables, and code
+  blocks with syntax highlighting (light and dark themes).
 - **Session management** — multiple conversations, auto-titled, renamed/deleted from a
   sidebar.
 - **Live backend log stream and health dashboard** in the UI itself (DB, embedding
   model, and chat model status).
+- **Lean, fully local frontend** — pages and the Markdown renderer are lazy-loaded, the
+  font is bundled, and there are no third-party network requests.
 
 ## Architecture
 
@@ -67,13 +71,13 @@ Full design write-up, including the trade-offs behind each choice, lives in
 | Layer | Stack |
 |---|---|
 | Backend | .NET 10, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` (Ollama-backed), Serilog |
-| Frontend | React 19, Vite, TypeScript, Tailwind CSS v4, shadcn/ui |
+| Frontend | React 19, Vite 8 (React Compiler), TypeScript 7, Tailwind CSS v4, shadcn/ui, `react-markdown` + `rehype-highlight`, in-house router |
 | Data | PostgreSQL 16 + pgvector (HNSW cosine indexes) |
 | LLM/Embeddings | Ollama, local — `nomic-embed-text` (768-dim) + `phi4-mini` |
 
 ## Quick start
 
-**Prerequisites:** .NET 10 SDK, Node 20+, Docker, [Ollama](https://ollama.com) installed
+**Prerequisites:** .NET 10 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
 and running.
 
 ```bash
@@ -98,6 +102,11 @@ The frontend dev server (`http://localhost:5173`) proxies `/api/*` to the backen
 (`http://localhost:5240`). Open `http://localhost:5173`, upload a document, and start
 chatting.
 
+Other frontend scripts: `npm run build` (type-check + production bundle), `npm run lint`
+(oxlint), `npm test` (Node's built-in test runner). To build the backend, use
+`src/Backend/CleanAndRebuild.sh` (macOS/Linux) or `CleanAndRebuild.ps1` (Windows) rather
+than a bare `dotnet build`.
+
 Connection strings, Ollama host/model names, and RAG tuning knobs (chunk size, relevance
 thresholds, etc.) live in `src/Backend/Document-Rag.Api/appsettings.json`.
 
@@ -109,7 +118,7 @@ src/
     Document-Rag.Api/         ASP.NET Core host — Program.cs, endpoints, DI wiring, DTOs
     Document-Rag.Services/     Domain models, EF Core + migrations, ingestion/RAG/chat services
   Frontend/
-    document-rag-ui/           React + Vite SPA
+    document-rag-ui/           React + Vite SPA — pages/, components/, hooks/, services/ (API calls), lib/ (router, theme, utils)
 docker-compose.yml            Postgres + pgvector (only; API/frontend run locally, Ollama on host)
 Documentation/                 Architecture docs + single-page HTML guide
 ```

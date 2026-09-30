@@ -1,18 +1,22 @@
 # Domain Model
 
 All entities inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-stamped in
-`AppDbContext.SaveChanges`, `CreatedAt` never overwritten on update).
+`AppDbContext.SaveChanges`/`SaveChangesAsync`, `CreatedAt` never overwritten on update;
+both also default to `now()` at the database level).
 
 ## Entities
 
 - **Document** — `FileName`, `StoredPath`, `ContentHash` (SHA-256, unique — dedup key),
   `MarkdownContent` (converted text), `Tags` (`List<string>`, stored `jsonb`),
   `TagsEmbedding` (`vector(768)?`, nullable centroid used for coarse pre-filtering),
-  `Status` (`DocumentStatus`), `Error` (`string?`), `ProcessedAt` (`DateTime?`).
+  `Status` (`DocumentStatus`, stored as a string), `Error` (`string?`), `ProcessedAt`
+  (`DateTime?`).
 - **DocumentChunk** — `DocumentId` FK, `ChunkIndex`, `Content`, `Embedding` (`vector(768)`,
   non-null — every chunk always has an embedding by the time it's persisted).
 - **DocumentStatus** enum — `Pending, Processing, Completed, Failed`.
-- **Session** — `Title` (default `"New Conversation"`).
+- **Session** — `Title` (default `"New Conversation"`, also a DB default). Replaced by an
+  LLM-generated title via `SessionService.GenerateTitleAsync` (`POST /sessions/{id}/title`)
+  once the session has at least 4 messages and still carries the default title.
 - **Message** — `SessionId` FK, `Role` (`MessageRole`), `Content`, `PromptTokens (int?)`,
   `CompletionTokens (int?)`, `SearchTokens (int?)` (embedding-call token usage for the
   question), `Citations` (`List<MessageCitation>`, one per source document surfaced in the
@@ -80,9 +84,11 @@ conversation. Every chat turn re-retrieves fresh context globally.
 
 ## Schema conventions
 
-- Postgres schema: `rag` (not `public`).
-- Table names are singular (`Document`, not `Documents`) — set by
-  `BaseEntityConfiguration<T>`.
+- Postgres schema: `rag` (not `public`) — `AppDbContext.Schema`.
+- Table names are singular (`Document`, not `Documents`) — each configuration's
+  `TableName`, applied by `BaseEntityConfiguration<T>`.
+- Foreign keys are explicitly named: `FK_DocumentChunk_Document`, `FK_Message_Session`,
+  `FK_MessageCitation_Message`, `FK_MessageCitation_Document`.
 - `Id` columns are `GENERATED ALWAYS AS IDENTITY` (identity-always, not identity-by-default
   — the app can never manually insert an explicit ID).
 - Two HNSW (`vector_cosine_ops`) indexes: `IX_Document_TagsEmbedding`,

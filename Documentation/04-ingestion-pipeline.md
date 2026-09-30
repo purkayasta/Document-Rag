@@ -32,14 +32,18 @@ Runs synchronously on the upload request:
 2. `AcceptAsync` hashes the file (SHA-256) and rejects if the hash already exists (dedup by
    content, not filename) — enforced both in code and by a unique DB index, so a race
    between two concurrent uploads of the same file still can't produce duplicate rows.
-3. If a document with the *same filename* (different content) exists, it's replaced.
+3. If a document with the *same filename* (different content) exists, it's replaced — its
+   stored file and row (chunks cascade) are deleted before the new upload is saved.
 4. Save the file to disk (`FileStorageService`, path = `{hash}_{sanitizedName}`).
 5. Insert the `Document` row as `Pending` and return immediately — the client gets a fast
-   201 without waiting for conversion/chunking/embedding.
+   201 (`{ id, fileName, status }`) without waiting for conversion/chunking/embedding; the
+   endpoint then enqueues the id. A duplicate surfaces as **409** via
+   `ExceptionHandlingMiddleware`.
 
 ## Processing step (`DocumentProcessingWorker` + `ProcessAsync`)
 
-Runs off the request thread, one document at a time (single-reader channel):
+Runs off the request thread, one document at a time (single-reader channel), in a fresh
+DI scope per document. `ProcessAsync` first flips the row to `Processing`:
 
 - **Clear stale chunks** — any `DocumentChunk` rows already belonging to the document are
   deleted before conversion starts, making `ProcessAsync` safe to re-run on a document that
@@ -50,18 +54,21 @@ Runs off the request thread, one document at a time (single-reader channel):
   `MarkdownConverter` (pass-through). Conversion failures are wrapped in
   `DocumentConversionException` and recorded on the document (`Status = Failed`, `Error`
   set) rather than crashing the worker.
-- **Chunk** — split by markdown headers, then sentences, greedily pack to
-  `MaxChunkChars`, merge undersized chunks, 1-sentence overlap between consecutive
-  chunks. Pure string processing — zero embedding calls.
+- **Chunk** — split by markdown headers (`#`–`###`), then sentences, greedily pack to
+  `MaxChunkChars` (default 2500), merge chunks under `MinChunkChars` (default 300) forward
+  (a short tail folds into the previous chunk), 1-sentence overlap between consecutive
+  chunks within a section. Pure string processing — zero embedding calls. Both limits are
+  `Rag:` config keys (`RagOptions`).
 - **Embed** — chunks are embedded in batches of 5 (`EmbeddingBatchSize`) via
   `nomic-embed-text` (768-dim), saved as `DocumentChunk` rows.
 - **Tag** (best-effort, failure here doesn't fail the whole document) —
-  `TagGenerationService` asks the chat LLM for 5–10 tags from the first 2000 characters,
-  embeds each tag, and averages them into a single centroid vector stored on
+  `TagGenerationService` asks the chat LLM for 5–10 tags (JSON array) from the first 2000
+  characters, normalizes them (trimmed, lowercased, ≤100 chars, distinct), embeds each tag, and averages them into a single centroid vector stored on
   `Document.TagsEmbedding`. This centroid powers the coarse pre-filter at query time (see
   [05-rag-query-pipeline.md](05-rag-query-pipeline.md)).
-- **Finalize** — `Status = Completed`, or `Failed` with `Error` populated if any required
-  step threw.
+- **Finalize** — `Status = Completed` (with `ProcessedAt` set, `Error` cleared), or
+  `Failed` with `Error` = the exception message if any required step threw. Each stage is
+  logged (markdown length, chunk count, total elapsed ms).
 
 ## Manual retry
 

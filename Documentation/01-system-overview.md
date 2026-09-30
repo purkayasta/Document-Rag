@@ -37,7 +37,7 @@ flowchart LR
     subgraph SVC["Document-Rag.Services  (class library)"]
         Models[Models/*<br/>entities]
         Infra[Infrastructure/*<br/>AppDbContext, EF configs, migrations]
-        Services[Services/*<br/>ingestion, chunking, RAG, chat, session]
+        Services[Services/*<br/>ingestion, chunking, RAG, chat, session, title generation]
         BG[BackgroundServices/*<br/>DocumentProcessingWorker]
         Log[Logging/*<br/>Serilog broadcast sink]
         Opt[Options/*<br/>strongly-typed config]
@@ -47,7 +47,10 @@ flowchart LR
 
 `Document-Rag.Api` is deliberately thin — routing and DI wiring only, no business logic.
 Everything that touches the database, an LLM, or the filesystem lives in
-`Document-Rag.Services`.
+`Document-Rag.Services`, whose `ServiceCollectionExtensions.AddApplicationServices` is the
+single DI entry point (options, `AppDbContext`, Ollama `IChatClient`/embedding generator,
+the singleton `AIAgent`, and every service behind its interface). Non-entity classes are
+`sealed` by default.
 
 There used to be a third project, `Document-Rag.Migrator` (a console app that ran raw
 `.sql` scripts). It has been removed and replaced by standard EF Core Migrations living
@@ -67,6 +70,7 @@ flowchart TD
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
     Route -->|/logs| LogEp[LogEndpoints]
+    LogEp --> LB[LogBroadcaster<br/>in-memory]
     DocEp --> DocSvc[Services layer]
     SessEp --> DocSvc
     HealthEp --> DocSvc
@@ -74,16 +78,23 @@ flowchart TD
     DocSvc --> Ollama[Ollama<br/>embeddings + chat]
 ```
 
-Startup order in `Program.cs`: configure Serilog → register services (`AddApiServices`) →
-build app → run EF migrations if `MigrateDbOnStart` is true → wire middleware pipeline →
-map endpoints → run.
+Startup order in `Program.cs`: configure Serilog (`AddSerilogLogging`) → register services
+(`AddApiServices`: 15 MB Kestrel body limit, `AddApplicationServices`, allow-any CORS) →
+build app → run EF migrations if `MigrateDbOnStart` is true (`MigrateDatabaseAsync`) →
+wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`) → run.
+
+`ExceptionHandlingMiddleware` maps `DuplicateDocumentException` → 409 and
+`DocumentConversionException` → 422 (logged as warnings, no stack trace),
+`HttpRequestException` (Ollama unreachable) → 503 and anything else → 500 (logged as
+errors); `RequestLoggingMiddleware` logs method, path, status and elapsed ms for every
+request.
 
 ## Runtime dependencies
 
 | Dependency | Role | Where it runs |
 |---|---|---|
 | PostgreSQL 16 + pgvector | Relational data + vector similarity search, one datastore | Docker (`docker-compose.yml`) |
-| Ollama | Embeddings (`nomic-embed-text`, 768-dim) + chat (`phi4-mini`) | Host machine, `localhost:11434` |
+| Ollama | Embeddings (`nomic-embed-text`, 768-dim) + chat (`phi4-mini`, `num_ctx` 8192) | Host machine, `localhost:11434` |
 | Local disk | Uploaded file storage (`FileStorageOptions.UploadPath`) | API host filesystem |
 | React SPA | Chat/documents/logs/health UI | Vite dev server (or a static build), `localhost:5173` |
 
