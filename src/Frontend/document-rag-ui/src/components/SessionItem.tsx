@@ -17,7 +17,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import type { SessionListItemDto } from "@/types";
@@ -33,6 +32,7 @@ interface SessionItemProps {
 export function SessionItem({ session, isActive, onSelect, onRename, onDelete }: SessionItemProps) {
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(session.title);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   function commitRename() {
     setRenaming(false);
@@ -83,33 +83,32 @@ export function SessionItem({ session, isActive, onSelect, onRename, onDelete }:
           />
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
-            <AlertDialog>
-              <AlertDialogTrigger
-                render={
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={(e) => e.preventDefault()}
-                  >
-                    Delete
-                  </DropdownMenuItem>
-                }
-              />
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will permanently delete "{session.title}" and all its messages.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
+              Delete
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      <AlertDialog open={confirmingDelete} onOpenChange={(open) => setConfirmingDelete(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete conversation?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete "{session.title}" and all its messages.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmingDelete(false);
+                onDelete();
+              }}
+            >Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

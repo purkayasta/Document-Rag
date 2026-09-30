@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -36,6 +37,7 @@ public sealed class DocumentIngestionService(
         var existing = await db.Documents.FirstOrDefaultAsync(d => d.FileName == fileName, cancellationToken);
         if (existing is not null)
         {
+            logger.LogInformation("Replacing existing document {DocumentId} ({FileName}) with the new upload", existing.Id, fileName);
             fileStorage.Delete(existing.StoredPath);
             db.Documents.Remove(existing);
             await db.SaveChangesAsync(cancellationToken);
@@ -54,6 +56,7 @@ public sealed class DocumentIngestionService(
         db.Documents.Add(document);
         await db.SaveChangesAsync(cancellationToken);
 
+        logger.LogInformation("Accepted {FileName} as document {DocumentId}; queued for processing", fileName, document.Id);
         return document;
     }
 
@@ -65,6 +68,9 @@ public sealed class DocumentIngestionService(
             logger.LogWarning("Processing skipped: document {DocumentId} not found", documentId);
             return false;
         }
+
+        var startedAt = Stopwatch.GetTimestamp();
+        logger.LogInformation("Processing document {DocumentId} ({FileName})", documentId, document.FileName);
 
         document.Status = DocumentStatus.Processing;
         await db.SaveChangesAsync(cancellationToken);
@@ -83,6 +89,8 @@ public sealed class DocumentIngestionService(
             document.MarkdownContent = markdown;
 
             var chunks = await chunkingService.ChunkAsync(markdown, cancellationToken);
+            logger.LogInformation("Converted {FileName} to {CharCount} chars of markdown; embedding {ChunkCount} chunks",
+                document.FileName, markdown.Length, chunks.Count);
 
             var allChunks = new List<DocumentChunk>();
             foreach (var batch in chunks.Chunk(EmbeddingBatchSize))
@@ -124,6 +132,9 @@ public sealed class DocumentIngestionService(
             document.ProcessedAt = DateTime.UtcNow;
             document.Error = null;
             await db.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation("Completed document {DocumentId} ({FileName}) in {ElapsedMs:0} ms",
+                documentId, document.FileName, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             return true;
         }
         catch (Exception ex)

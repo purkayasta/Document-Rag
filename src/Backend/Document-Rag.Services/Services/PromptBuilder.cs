@@ -22,7 +22,8 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         """
         You are a retrieval-augmented assistant. Answer strictly from the provided context.
         If the context does not contain the answer, say you don't know — never use outside knowledge
-        or fabricate. Cite every claim with [Source: filename].
+        or fabricate. Do not mention file names, sources, or relevance scores in your answer;
+        sources are shown to the user separately.
         """;
 
     public const string NoContextAnswer =
@@ -40,6 +41,8 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         }
 
         var sourceNames = chunks.Select(c => c.FileName).Distinct().ToList();
+        logger.LogInformation("{KeptCount} of {TotalCount} chunks passed the relevance threshold, from {Sources}",
+            chunks.Count, rawChunks.Count, sourceNames);
         var avgDistance = chunks.Average(c => c.Distance);
         var isMultiSource = sourceNames.Count > 1;
 
@@ -62,7 +65,7 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         sb.AppendLine();
         foreach (var chunk in chunks)
         {
-            sb.AppendLine($"--- [{chunk.FileName}] (relevance: {1 - chunk.Distance:P0}) ---");
+            sb.AppendLine($"--- [{chunk.FileName}] ---");
             sb.AppendLine(chunk.Content);
             sb.AppendLine();
         }

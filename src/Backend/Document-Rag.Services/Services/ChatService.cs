@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.AI;
@@ -37,7 +38,8 @@ public sealed class ChatService(
         var priorMessages = await sessionService.GetMessagesAsync(sessionId, cancellationToken);
         if (priorMessages is null) yield break;
 
-        logger.LogInformation("Message received in session {SessionId}", sessionId);
+        var startedAt = Stopwatch.GetTimestamp();
+        logger.LogInformation("Message received in session {SessionId} ({HistoryCount} prior messages)", sessionId, priorMessages.Count);
 
         var embeddingResult = await embeddingGenerator.GenerateAsync([content], cancellationToken: cancellationToken);
         var searchTokens = (int?)embeddingResult.Usage?.InputTokenCount;
@@ -60,6 +62,8 @@ public sealed class ChatService(
         }
 
         var messages = promptBuilder.BuildConversation(priorMessages, turnContext, content);
+        logger.LogInformation("Asking the model for session {SessionId} with {MessageCount} messages and {ChunkCount} chunks",
+            sessionId, messages.Count, turnContext.Chunks.Count);
 
         var agentSession = await agent.CreateSessionAsync(cancellationToken);
         var fullResponse = new StringBuilder();
@@ -75,6 +79,9 @@ public sealed class ChatService(
             }
 
             if (string.IsNullOrEmpty(update.Text)) continue;
+            if (fullResponse.Length == 0)
+                logger.LogInformation("First token for session {SessionId} after {ElapsedMs:0} ms",
+                    sessionId, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             fullResponse.Append(update.Text);
             yield return new ChatToken(update.Text);
         }
@@ -86,7 +93,9 @@ public sealed class ChatService(
             sessionId, MessageRole.Assistant, fullResponse.ToString(), promptTokens, completionTokens, citations, searchTokens,
             cancellationToken);
 
-        logger.LogInformation("Streamed answer for session {SessionId} ({Length} chars)", sessionId, fullResponse.Length);
+        logger.LogInformation(
+            "Streamed answer for session {SessionId}: {Length} chars, {PromptTokens} prompt / {CompletionTokens} completion tokens, {ElapsedMs:0} ms",
+            sessionId, fullResponse.Length, promptTokens, completionTokens, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
 
         yield return new ChatCompleted(assistantMessage.Id, NoContext: false, promptTokens, completionTokens, citations, searchTokens);
     }

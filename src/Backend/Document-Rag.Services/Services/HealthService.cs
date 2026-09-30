@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Options;
@@ -20,7 +21,7 @@ public interface IHealthService
     Task<HealthReport> CheckAsync();
 }
 
-public sealed class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOptions<OllamaOptions> opts) : IHealthService
+public sealed class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOptions<OllamaOptions> opts, ILogger<HealthService> logger) : IHealthService
 {
     private record OllamaTags(List<OllamaModel> Models);
     private record OllamaModel(string Name);
@@ -35,6 +36,10 @@ public sealed class HealthService(AppDbContext db, IHttpClientFactory httpFactor
         var modelNames = tags?.Models.Select(m => m.Name).ToList() ?? [];
         var embeddingOk = modelNames.Any(n => n.Contains(opts.Value.EmbeddingModel));
         var chatOk = modelNames.Any(n => n.Contains(opts.Value.ChatModel));
+
+        if (!dbOk || !embeddingOk || !chatOk)
+            logger.LogWarning("Health check degraded: database {DatabaseOk}, embedding model {EmbeddingModelOk}, chat model {ChatModelOk}",
+                dbOk, embeddingOk, chatOk);
 
         return new HealthReport(dbOk, dbName, embeddingOk, chatOk, opts.Value.EmbeddingModel, opts.Value.ChatModel);
     }

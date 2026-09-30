@@ -13,10 +13,6 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Unhandled exception for {Method} {Path}", context.Request.Method, context.Request.Path);
-
-            if (context.Response.HasStarted) return;
-
             var (status, message) = ex switch
             {
                 DuplicateDocumentException => (StatusCodes.Status409Conflict, ex.Message),
@@ -24,6 +20,14 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
                 HttpRequestException => (StatusCodes.Status503ServiceUnavailable, "AI service (Ollama) is unavailable."),
                 _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.")
             };
+
+            if (status >= StatusCodes.Status500InternalServerError)
+                logger.LogError(ex, "Unhandled exception for {Method} {Path}", context.Request.Method, context.Request.Path);
+            else
+                logger.LogWarning("{Method} {Path} rejected with {StatusCode}: {Reason}",
+                    context.Request.Method, context.Request.Path, status, ex.Message);
+
+            if (context.Response.HasStarted) return;
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";

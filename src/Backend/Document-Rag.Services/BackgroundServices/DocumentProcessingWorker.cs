@@ -17,6 +17,7 @@ public sealed class DocumentProcessingWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await RecoverPendingDocumentsAsync(stoppingToken);
+        logger.LogInformation("Document processing worker started");
 
         await foreach (var documentId in queue.DequeueAllAsync(stoppingToken))
         {

@@ -115,6 +115,10 @@ public static class SessionEndpoints
                     }
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                logger.LogInformation("Client disconnected; stopped streaming for session {SessionId}", sessionId);
+            }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "Streaming chat failed for session {SessionId}", sessionId);
@@ -127,7 +131,7 @@ public static class SessionEndpoints
 
     private static async Task WriteEvent(HttpResponse response, object payload, CancellationToken cancellationToken)
     {
-        await response.WriteAsync($"data: {JsonSerializer.Serialize(payload)}\n\n", cancellationToken);
+        await response.WriteAsync($"data: {JsonSerializer.Serialize(payload, JsonSerializerOptions.Web)}\n\n", cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }
 
