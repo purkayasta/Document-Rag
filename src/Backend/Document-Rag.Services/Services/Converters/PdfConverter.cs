@@ -3,7 +3,7 @@ using UglyToad.PdfPig;
 
 namespace Document_Rag.Services.Services.Converters;
 
-public class PdfConverter : IDocumentConverter
+public sealed class PdfConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".pdf";
 

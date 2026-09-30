@@ -3,7 +3,7 @@ namespace Document_Rag.Services.Logging;
 using Serilog.Core;
 using Serilog.Events;
 
-public class BroadcastLogSink(LogBroadcaster broadcaster) : ILogEventSink
+public sealed class BroadcastLogSink(LogBroadcaster broadcaster) : ILogEventSink
 {
     public void Emit(LogEvent logEvent)
     {

@@ -3,7 +3,7 @@ namespace Document_Rag.Services.Logging;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 
-public class LogBroadcaster
+public sealed class LogBroadcaster
 {
     private const int Capacity = 1000;
     private readonly ConcurrentQueue<LogEntry> _recent = new();

@@ -16,7 +16,7 @@ public interface IFileStorageService
     void Delete(string storedPath);
 }
 
-public class FileStorageService(IOptions<FileStorageOptions> options, ILogger<FileStorageService> logger) : IFileStorageService
+public sealed class FileStorageService(IOptions<FileStorageOptions> options, ILogger<FileStorageService> logger) : IFileStorageService
 {
     private readonly string uploadPath = options.Value.UploadPath;
 

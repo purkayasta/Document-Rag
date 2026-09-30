@@ -1,6 +1,6 @@
 namespace Document_Rag.Services.Services.Converters;
 
-public class MarkdownConverter : IDocumentConverter
+public sealed class MarkdownConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".md";
 

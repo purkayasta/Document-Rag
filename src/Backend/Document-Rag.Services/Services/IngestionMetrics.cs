@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Document_Rag.Services.Services;
 
-public record IngestionStats(long Total, long Succeeded, long Failed, double RecentFailureRatio);
+public sealed record IngestionStats(long Total, long Succeeded, long Failed, double RecentFailureRatio);
 
 public sealed class IngestionMetrics(ILogger<IngestionMetrics> logger)
 {

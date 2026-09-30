@@ -1,12 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Text;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Agents.AI;
-using Pgvector;
-using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Models;
 using Document_Rag.Services.Options;
 
@@ -28,13 +25,12 @@ public interface IChatService
     IAsyncEnumerable<ChatStreamEvent> StreamAnswerAsync(long sessionId, string content, CancellationToken cancellationToken = default);
 }
 
-public class ChatService(
-    AppDbContext db,
+public sealed class ChatService(
     ISessionService sessionService,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
     AIAgent agent,
-    VectorSearchService vectorSearch,
-    PromptBuilder promptBuilder,
+    IVectorSearchService vectorSearch,
+    IPromptBuilder promptBuilder,
     IOptions<OllamaOptions> ollamaOptions,
     IOptions<RagOptions> ragOptions,
     ILogger<ChatService> logger) : IChatService
@@ -42,20 +38,19 @@ public class ChatService(
     public async IAsyncEnumerable<ChatStreamEvent> StreamAnswerAsync(long sessionId, string content,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
-        if (session is null) yield break;
+        var cachedMessages = await sessionService.GetMessagesAsync(sessionId, cancellationToken);
+        if (cachedMessages is null) yield break;
 
-        logger.LogInformation("Message received in session {SessionId} ({SessionName})", sessionId, session.Title);
+        logger.LogInformation("Message received in session {SessionId}", sessionId);
 
-        IReadOnlyList<Message> priorMessages = [.. await sessionService.GetMessagesAsync(sessionId, cancellationToken) ?? []];
+        IReadOnlyList<Message> priorMessages = [.. cachedMessages];
 
         await sessionService.AddMessageAsync(sessionId, MessageRole.User, content, cancellationToken: cancellationToken);
 
         var embeddingResult = await embeddingGenerator.GenerateAsync([content], cancellationToken: cancellationToken);
-        var queryVector = new Vector(embeddingResult[0].Vector.ToArray());
         var searchTokens = (int?)embeddingResult.Usage?.InputTokenCount;
 
-        var chunks = await vectorSearch.SearchAsync(queryVector, cancellationToken);
+        var chunks = await vectorSearch.SearchSimilarChunksAsync(embeddingResult[0].Vector, cancellationToken);
         var turnContext = promptBuilder.BuildTurnContext(chunks);
 
         if (turnContext is null)
@@ -71,17 +66,7 @@ public class ChatService(
             yield break;
         }
 
-        var budgetChars = ragOptions.Value.MaxHistoryTokens * 4;
-        var messages = new List<ChatMessage>();
-        foreach (var m in Enumerable.Reverse(priorMessages))
-        {
-            budgetChars -= m.Content.Length;
-            if (budgetChars < 0) break;
-            messages.Add(new ChatMessage(
-                m.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant, m.Content));
-        }
-        messages.Reverse();
-        messages.Add(new ChatMessage(ChatRole.User, $"{turnContext.Text}\n\nQuestion: {content}"));
+        var messages = promptBuilder.BuildConversation(priorMessages, turnContext, content);
 
         var runOptions = new ChatClientAgentRunOptions(new ChatOptions
         {
@@ -107,17 +92,13 @@ public class ChatService(
             yield return new ChatToken(update.Text);
         }
 
-        var citations = turnContext.Chunks
-            .GroupBy(c => (c.DocumentId, c.FileName))
-            .Select(g => new CitationInput(g.Key.DocumentId, g.Key.FileName, 1 - g.Min(c => c.Distance)))
-            .OrderByDescending(c => c.Relevance)
-            .ToList();
+        var citations = turnContext.ToCitations();
 
         var assistantMessage = await sessionService.AddMessageAsync(
             sessionId, MessageRole.Assistant, fullResponse.ToString(), promptTokens, completionTokens, citations, searchTokens,
             cancellationToken);
 
-        logger.LogInformation("Streamed answer for session {SessionId} ({SessionName}, {Length} chars)", sessionId, session.Title, fullResponse.Length);
+        logger.LogInformation("Streamed answer for session {SessionId} ({Length} chars)", sessionId, fullResponse.Length);
 
         yield return new ChatCompleted(assistantMessage.Id, NoContext: false, promptTokens, completionTokens, citations, searchTokens);
     }

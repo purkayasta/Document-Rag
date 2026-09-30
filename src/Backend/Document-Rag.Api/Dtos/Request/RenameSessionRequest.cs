@@ -1,3 +1,3 @@
 namespace Document_Rag.Api.Dtos.Request;
 
-public record RenameSessionRequest(string Title);
+public sealed record RenameSessionRequest(string Title);

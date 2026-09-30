@@ -11,7 +11,7 @@ public interface IChunkingService
     Task<IReadOnlyList<string>> ChunkAsync(string markdown, CancellationToken cancellationToken = default);
 }
 
-public partial class ChunkingService(
+public sealed partial class ChunkingService(
     IOptions<RagOptions> ragOptions,
     ILogger<ChunkingService> logger) : IChunkingService
 {

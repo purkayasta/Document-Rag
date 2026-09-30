@@ -8,11 +8,18 @@ using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
-public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions, ILogger<VectorSearchService> logger)
+public interface IVectorSearchService
 {
-    public async Task<IReadOnlyList<ChunkSearchResult>> SearchAsync(Vector queryVector, CancellationToken cancellationToken = default)
+    /// <summary>Finds the document chunks most similar to the given query embedding, closest first.</summary>
+    Task<IReadOnlyList<ChunkSearchResult>> SearchSimilarChunksAsync(ReadOnlyMemory<float> queryEmbedding, CancellationToken cancellationToken = default);
+}
+
+public sealed class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOptions, ILogger<VectorSearchService> logger) : IVectorSearchService
+{
+    public async Task<IReadOnlyList<ChunkSearchResult>> SearchSimilarChunksAsync(ReadOnlyMemory<float> queryEmbedding, CancellationToken cancellationToken = default)
     {
         var opts = ragOptions.Value;
+        var queryVector = new Vector(queryEmbedding);
 
         var matchedDocIds = await db.Documents
             .Where(d => d.TagsEmbedding != null)
@@ -42,4 +49,4 @@ public class VectorSearchService(AppDbContext db, IOptions<RagOptions> ragOption
     }
 }
 
-public record ChunkSearchResult(string Content, long DocumentId, string FileName, double Distance);
+public sealed record ChunkSearchResult(string Content, long DocumentId, string FileName, double Distance);

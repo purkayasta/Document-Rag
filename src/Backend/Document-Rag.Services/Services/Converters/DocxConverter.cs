@@ -4,7 +4,7 @@ using DocumentFormat.OpenXml.Wordprocessing;
 
 namespace Document_Rag.Services.Services.Converters;
 
-public class DocxConverter : IDocumentConverter
+public sealed class DocxConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".docx";
 

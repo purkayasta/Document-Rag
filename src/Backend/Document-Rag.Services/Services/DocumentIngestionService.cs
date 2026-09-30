@@ -9,7 +9,7 @@ using Document_Rag.Services.Services.Helpers;
 
 namespace Document_Rag.Services.Services;
 
-public class DocumentIngestionService(
+public sealed class DocumentIngestionService(
     AppDbContext db,
     DocumentConverterService converterService,
     IChunkingService chunkingService,

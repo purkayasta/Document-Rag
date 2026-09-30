@@ -1,6 +1,6 @@
 namespace Document_Rag.Services.Logging;
 
-public record LogEntry(
+public sealed record LogEntry(
     long Sequence,
     DateTimeOffset Timestamp,
     string Level,

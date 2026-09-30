@@ -1,6 +1,6 @@
 namespace Document_Rag.Api.Dtos.Response;
 
-public record SessionDetailResponse(
+public sealed record SessionDetailResponse(
     long Id,
     string Title,
     DateTime CreatedAt,

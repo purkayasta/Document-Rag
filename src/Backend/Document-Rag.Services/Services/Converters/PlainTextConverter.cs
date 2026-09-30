@@ -1,6 +1,6 @@
 namespace Document_Rag.Services.Services.Converters;
 
-public class PlainTextConverter : IDocumentConverter
+public sealed class PlainTextConverter : IDocumentConverter
 {
     public bool CanHandle(string extension) => extension == ".txt";
 

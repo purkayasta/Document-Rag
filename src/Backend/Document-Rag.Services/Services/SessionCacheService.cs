@@ -18,7 +18,7 @@ public interface ISessionCache
     void Invalidate(long sessionId);
 }
 
-public class SessionCacheService(IMemoryCache cache) : ISessionCache
+public sealed class SessionCacheService(IMemoryCache cache) : ISessionCache
 {
     private static readonly TimeSpan EntryLifetime = TimeSpan.FromDays(1);
 

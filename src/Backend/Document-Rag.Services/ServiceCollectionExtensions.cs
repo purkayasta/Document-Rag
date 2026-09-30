@@ -52,11 +52,11 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IngestionMetrics>();
         services.AddHostedService<DocumentProcessingWorker>();
 
-        services.AddScoped<VectorSearchService>();
+        services.AddScoped<IVectorSearchService, VectorSearchService>();
         services.AddScoped<ISessionService, SessionService>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<IHealthService, HealthService>();
-        services.AddSingleton<PromptBuilder>();
+        services.AddSingleton<IPromptBuilder, PromptBuilder>();
         services.AddScoped<IEnumerable<IDocumentConverter>>(_ => new IDocumentConverter[]
         {
             new PdfConverter(),

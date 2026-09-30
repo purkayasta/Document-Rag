@@ -1,11 +1,22 @@
 using System.Text;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Document_Rag.Services.Models;
 using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
-public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilder> logger)
+public interface IPromptBuilder
+{
+    /// <summary>Filters retrieved chunks by relevance and formats them as context for the current turn; null when none are relevant.</summary>
+    TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks);
+
+    /// <summary>Builds the message list sent to the model: budget-trimmed history followed by the context-grounded question.</summary>
+    List<ChatMessage> BuildConversation(IReadOnlyList<Message> priorMessages, TurnContext turnContext, string question);
+}
+
+public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilder> logger) : IPromptBuilder
 {
     public const string StaticInstructions =
         """
@@ -55,6 +66,28 @@ public class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<PromptBuilde
 
         return new TurnContext(sb.ToString(), chunks);
     }
+
+    public List<ChatMessage> BuildConversation(IReadOnlyList<Message> priorMessages, TurnContext turnContext, string question)
+    {
+        var budgetChars = ragOptions.Value.MaxHistoryTokens * 4;
+        var conversation = new List<ChatMessage>();
+        foreach (var message in priorMessages.Reverse())
+        {
+            budgetChars -= message.Content.Length;
+            if (budgetChars < 0) break;
+            conversation.Add(new ChatMessage(message.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant, message.Content));
+        }
+        conversation.Reverse();
+        conversation.Add(new ChatMessage(ChatRole.User, $"{turnContext.Text}\n\nQuestion: {question}"));
+        return conversation;
+    }
 }
 
-public record TurnContext(string Text, IReadOnlyList<ChunkSearchResult> Chunks);
+public sealed record TurnContext(string Text, IReadOnlyList<ChunkSearchResult> Chunks)
+{
+    public List<CitationInput> ToCitations() =>
+        [.. Chunks
+            .GroupBy(c => (c.DocumentId, c.FileName))
+            .Select(g => new CitationInput(g.Key.DocumentId, g.Key.FileName, 1 - g.Min(c => c.Distance)))
+            .OrderByDescending(c => c.Relevance)];
+}

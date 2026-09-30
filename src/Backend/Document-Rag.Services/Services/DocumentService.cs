@@ -5,7 +5,7 @@ using Document_Rag.Services.Models;
 
 namespace Document_Rag.Services.Services;
 
-public record DocumentSummary(
+public sealed record DocumentSummary(
     long Id,
     string FileName,
     int ChunkCount,
@@ -14,7 +14,7 @@ public record DocumentSummary(
     string Status,
     string? Error);
 
-public record DocumentDetail(
+public sealed record DocumentDetail(
     long Id,
     string FileName,
     int ChunkCount,
@@ -39,7 +39,7 @@ public interface IDocumentService
     Task<bool> RetryDocumentAsync(long id, CancellationToken cancellationToken = default);
 }
 
-public class DocumentService(AppDbContext db, IFileStorageService fileStorage, ILogger<DocumentService> logger) : IDocumentService
+public sealed class DocumentService(AppDbContext db, IFileStorageService fileStorage, ILogger<DocumentService> logger) : IDocumentService
 {
     public async Task<PagedResult<DocumentSummary>> GetDocumentsAsync(int page = 1, int pageSize = 20, CancellationToken cancellationToken = default)
     {

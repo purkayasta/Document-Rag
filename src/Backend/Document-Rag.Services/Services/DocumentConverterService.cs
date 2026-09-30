@@ -4,7 +4,7 @@ using Document_Rag.Services.Services.Exceptions;
 
 namespace Document_Rag.Services.Services;
 
-public class DocumentConverterService(IEnumerable<IDocumentConverter> converters, ILogger<DocumentConverterService> logger)
+public sealed class DocumentConverterService(IEnumerable<IDocumentConverter> converters, ILogger<DocumentConverterService> logger)
 {
     public async Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {

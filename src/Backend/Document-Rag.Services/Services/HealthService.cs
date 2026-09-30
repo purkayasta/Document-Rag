@@ -6,7 +6,7 @@ using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
-public record HealthReport(
+public sealed record HealthReport(
     bool DatabaseOk,
     string DatabaseName,
     bool EmbeddingModelOk,
@@ -20,7 +20,7 @@ public interface IHealthService
     Task<HealthReport> CheckAsync();
 }
 
-public class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOptions<OllamaOptions> opts) : IHealthService
+public sealed class HealthService(AppDbContext db, IHttpClientFactory httpFactory, IOptions<OllamaOptions> opts) : IHealthService
 {
     private record OllamaTags(List<OllamaModel> Models);
     private record OllamaModel(string Name);

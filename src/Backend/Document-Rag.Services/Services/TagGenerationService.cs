@@ -5,7 +5,7 @@ using Pgvector;
 
 namespace Document_Rag.Services.Services;
 
-public class TagGenerationService(
+public sealed class TagGenerationService(
     IChatClient chatClient,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
     ILogger<TagGenerationService> logger)

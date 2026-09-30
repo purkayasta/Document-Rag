@@ -1,6 +1,6 @@
 namespace Document_Rag.Services.Options;
 
-public class RagOptions
+public sealed class RagOptions
 {
     public int TopK { get; set; } = 10;
     public int MinChunkChars { get; set; } = 300;

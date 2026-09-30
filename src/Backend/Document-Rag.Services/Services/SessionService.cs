@@ -7,7 +7,7 @@ using Document_Rag.Services.Models;
 
 namespace Document_Rag.Services.Services;
 
-public record SessionSummary(
+public sealed record SessionSummary(
     long Id,
     string Title,
     DateTime CreatedAt,
@@ -15,7 +15,7 @@ public record SessionSummary(
     int MessageCount,
     string? LastAssistantPreview);
 
-public record CitationInput(long? DocumentId, string FileName, double Relevance);
+public sealed record CitationInput(long? DocumentId, string FileName, double Relevance);
 
 public interface ISessionService
 {
@@ -52,7 +52,7 @@ public interface ISessionService
     Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default);
 }
 
-public class SessionService(AppDbContext db, ISessionCache sessionCache, IChatClient chatClient, ILogger<SessionService> logger) : ISessionService
+public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, IChatClient chatClient, ILogger<SessionService> logger) : ISessionService
 {
     private const int MinMessagesForTitle = 4;
     private const int MaxTitleMessageChars = 500;
@@ -205,6 +205,7 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, IChatCl
 
     private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
         db.Messages
+            .AsNoTracking()
             .Include(m => m.Citations)
             .Where(m => m.SessionId == sessionId)
             .OrderBy(m => m.CreatedAt)
