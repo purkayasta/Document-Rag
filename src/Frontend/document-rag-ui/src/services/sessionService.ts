@@ -8,5 +8,6 @@ export const sessionService = {
   get: (id: number): Promise<SessionDetailDto> => http(`/sessions/${id}`),
   rename: (id: number, title: string): Promise<RenameSessionDto> =>
     http(`/sessions/${id}`, { method: "PATCH", ...json({ title }) }),
+  generateTitle: (id: number): Promise<RenameSessionDto> => http(`/sessions/${id}/title`, { method: "POST" }),
   remove: (id: number): Promise<void> => http(`/sessions/${id}`, { method: "DELETE" }),
 };

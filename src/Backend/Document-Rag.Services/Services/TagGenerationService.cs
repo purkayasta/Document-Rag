@@ -40,12 +40,11 @@ public class TagGenerationService(
 
         if (tags.Count == 0) return ([], null);
 
-        tags = tags
+        tags = [.. tags
             .Select(t => t.Trim().ToLowerInvariant())
             .Where(t => t.Length > 0)
             .Select(t => t[..Math.Min(t.Length, 100)])
-            .Distinct()
-            .ToList();
+            .Distinct()];
 
         var embeddings = await embeddingGenerator.GenerateAsync(tags, cancellationToken: cancellationToken);
         var centroid = ComputeCentroid(embeddings);

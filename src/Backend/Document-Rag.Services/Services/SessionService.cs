@@ -1,4 +1,6 @@
+using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Models;
@@ -29,6 +31,12 @@ public interface ISessionService
     /// <summary>Renames a session's title.</summary>
     Task<Session?> RenameSessionAsync(long sessionId, string title, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Generates a title from the session's conversation and saves it, if the session still has the default title
+    /// and enough messages to summarise. Returns the session unchanged otherwise.
+    /// </summary>
+    Task<Session?> GenerateTitleAsync(long sessionId, CancellationToken cancellationToken = default);
+
     /// <summary>Deletes a session and its messages.</summary>
     Task<bool> DeleteSessionAsync(long sessionId, CancellationToken cancellationToken = default);
 
@@ -44,8 +52,18 @@ public interface ISessionService
     Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default);
 }
 
-public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger<SessionService> logger) : ISessionService
+public class SessionService(AppDbContext db, ISessionCache sessionCache, IChatClient chatClient, ILogger<SessionService> logger) : ISessionService
 {
+    private const int MinMessagesForTitle = 4;
+    private const int MaxTitleMessageChars = 500;
+    private const int MaxTitleTranscriptChars = 3000;
+    private const int MaxTitleChars = 100;
+
+    private const string TitleInstructions =
+        "You write titles for chat conversations. Given a conversation between a user and an assistant about uploaded documents, " +
+        "reply with a concise 3-6 word title that captures the topic being discussed. " +
+        "Return ONLY the title. No quotes, no trailing punctuation.";
+
     public async Task<Session> CreateSessionAsync(CancellationToken cancellationToken = default)
     {
         var session = new Session();
@@ -104,6 +122,28 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger
         return session;
     }
 
+    public async Task<Session?> GenerateTitleAsync(long sessionId, CancellationToken cancellationToken = default)
+    {
+        var session = await GetSessionWithMessagesAsync(sessionId, cancellationToken);
+        if (session is null) return null;
+        if (!session.Title.StartsWith("New Conversation")) return session;
+        if (session.Messages.Count < MinMessagesForTitle) return session;
+
+        var response = await chatClient.GetResponseAsync(
+            [new ChatMessage(ChatRole.System, TitleInstructions), new ChatMessage(ChatRole.User, BuildTitleTranscript(session.Messages))],
+            cancellationToken: cancellationToken);
+
+        var title = CleanTitle(response.Text);
+        if (title.Length == 0)
+        {
+            logger.LogWarning("Title generation for session {SessionId} returned an empty title", sessionId);
+            return session;
+        }
+
+        logger.LogInformation("Generated title for session {SessionId}: {Title}", sessionId, title);
+        return await RenameSessionAsync(sessionId, title, cancellationToken);
+    }
+
     public async Task<bool> DeleteSessionAsync(long sessionId, CancellationToken cancellationToken = default)
     {
         var session = await db.Sessions.FindAsync([sessionId], cancellationToken);
@@ -143,9 +183,7 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger
         };
         if (citations is { Count: > 0 })
         {
-            message.Citations = citations
-                .Select(c => new MessageCitation { DocumentId = c.DocumentId, FileName = c.FileName, Relevance = c.Relevance })
-                .ToList();
+            message.Citations = [.. citations.Select(c => new MessageCitation { DocumentId = c.DocumentId, FileName = c.FileName, Relevance = c.Relevance })];
         }
         messages.Add(message);
 
@@ -171,4 +209,29 @@ public class SessionService(AppDbContext db, ISessionCache sessionCache, ILogger
             .Where(m => m.SessionId == sessionId)
             .OrderBy(m => m.CreatedAt)
             .ToListAsync(cancellationToken);
+
+    private static string BuildTitleTranscript(IEnumerable<Message> messages)
+    {
+        var ordered = messages.OrderBy(m => m.CreatedAt).ToList();
+        var transcript = new StringBuilder();
+
+        var documents = ordered.SelectMany(m => m.Citations).Select(c => c.FileName).Distinct().ToList();
+        if (documents.Count > 0) transcript.AppendLine($"Documents referenced: {string.Join(", ", documents)}");
+
+        foreach (var message in ordered)
+        {
+            var text = message.Content.Length > MaxTitleMessageChars ? message.Content[..MaxTitleMessageChars] : message.Content;
+            var line = $"{(message.Role == MessageRole.User ? "User" : "Assistant")}: {text}";
+            if (transcript.Length + line.Length > MaxTitleTranscriptChars) break;
+            transcript.AppendLine(line);
+        }
+        return transcript.ToString();
+    }
+
+    private static string CleanTitle(string? raw)
+    {
+        var firstLine = raw?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? string.Empty;
+        var title = firstLine.Trim('"', '\'', '*', '`', ' ').TrimEnd('.', '!', '?', ':');
+        return title.Length > MaxTitleChars ? title[..MaxTitleChars] : title;
+    }
 }

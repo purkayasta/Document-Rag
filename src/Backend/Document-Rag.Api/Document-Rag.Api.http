@@ -64,6 +64,9 @@ Content-Type: application/json
   "title": "Q3 revenue discussion"
 }
 
+### Generate a session title from its conversation (no-op until the session has 4+ messages and still has the default title)
+POST {{Document_Rag.Api_HostAddress}}/sessions/1/title
+
 ### Delete a session (cascades messages)
 DELETE {{Document_Rag.Api_HostAddress}}/sessions/1
 

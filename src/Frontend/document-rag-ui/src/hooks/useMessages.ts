@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { messageService } from "@/services/messageService";
 import { MessageRole, type MessageDto } from "@/types";
 
-export function useMessages(sessionId: number | undefined) {
+export function useMessages(sessionId: number | undefined, onReplyCompleted: (sessionId: number) => void) {
   const [messages, setMessages] = useState<MessageDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -66,6 +66,7 @@ export function useMessages(sessionId: number | undefined) {
               },
             ]),
         );
+        onReplyCompleted(sessionId);
       } catch (err) {
         console.error("Failed to send message:", err);
         toast.error(err instanceof Error ? err.message : "Failed to send message");
@@ -75,7 +76,7 @@ export function useMessages(sessionId: number | undefined) {
         setSending(false);
       }
     },
-    [sessionId],
+    [sessionId, onReplyCompleted],
   );
 
   function retryLastMessage() {

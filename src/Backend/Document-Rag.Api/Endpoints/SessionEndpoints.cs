@@ -49,6 +49,14 @@ public static class SessionEndpoints
             return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
         });
 
+        app.MapPost("/sessions/{sessionId:long}/title", async (long sessionId, ISessionService sessions, CancellationToken cancellationToken) =>
+        {
+            var session = await sessions.GenerateTitleAsync(sessionId, cancellationToken);
+            if (session is null) return Results.NotFound();
+
+            return Results.Ok(new RenameSessionResponse(session.Id, session.Title, session.UpdatedAt));
+        });
+
         app.MapDelete("/sessions/{sessionId:long}", async (long sessionId, ISessionService sessions, CancellationToken cancellationToken) =>
             await sessions.DeleteSessionAsync(sessionId, cancellationToken) ? Results.NoContent() : Results.NotFound());
 

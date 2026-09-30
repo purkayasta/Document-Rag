@@ -7,6 +7,8 @@ import { ModeToggle } from "@/components/mode-toggle";
 import { Sidebar } from "@/components/Sidebar";
 import { useSessions } from "@/hooks/useSessions";
 
+export type RootOutletContext = { onReplyCompleted: (sessionId: number) => void };
+
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? "text-foreground" : "text-muted-foreground";
 
@@ -22,6 +24,7 @@ export function RootLayout() {
     loadMore: loadMoreSessions,
     createSession,
     renameSession,
+    generateTitle,
     deleteSession,
   } = useSessions();
 
@@ -99,7 +102,7 @@ export function RootLayout() {
         </Sheet>
 
         <main className="min-w-0 flex-1">
-          <Outlet />
+          <Outlet context={{ onReplyCompleted: generateTitle } satisfies RootOutletContext} />
         </main>
       </div>
     </div>

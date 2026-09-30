@@ -56,10 +56,9 @@ public partial class ChunkingService(
     }
 
     private static List<string> SplitIntoSentences(string section) =>
-        SentenceBoundary().Split(section)
+        [.. SentenceBoundary().Split(section)
             .Select(s => s.Trim())
-            .Where(s => s.Length > 0)
-            .ToList();
+            .Where(s => s.Length > 0)];
 
     private List<List<string>> GroupBySize(List<string> sentences)
     {

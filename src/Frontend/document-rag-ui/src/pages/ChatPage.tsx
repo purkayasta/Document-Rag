@@ -1,13 +1,15 @@
-import { useParams } from "react-router";
+import { useOutletContext, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "@/components/MessageList";
 import { MessageInput } from "@/components/MessageInput";
 import { useMessages } from "@/hooks/useMessages";
+import type { RootOutletContext } from "@/layouts/RootLayout";
 
 export function ChatPage() {
   const { sessionId } = useParams();
+  const { onReplyCompleted } = useOutletContext<RootOutletContext>();
   const id = sessionId ? Number(sessionId) : undefined;
-  const { messages, loading, sending, sendMessage, failedContent, retryLastMessage } = useMessages(id);
+  const { messages, loading, sending, sendMessage, failedContent, retryLastMessage } = useMessages(id, onReplyCompleted);
 
   return (
     <div className="flex h-full flex-col">

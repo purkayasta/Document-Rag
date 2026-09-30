@@ -58,6 +58,18 @@ export function useSessions() {
     }
   }
 
+  async function generateTitle(id: number) {
+    const title = sessions.find((s) => s.id === id)?.title;
+    if (title === undefined || title.startsWith("New Conversation")) {
+      try {
+        await sessionService.generateTitle(id);
+      } catch (err) {
+        console.error("Failed to generate session title:", err);
+      }
+    }
+    await refresh();
+  }
+
   async function deleteSession(id: number) {
     try {
       await sessionService.remove(id);
@@ -74,6 +86,7 @@ export function useSessions() {
     loadMore,
     createSession,
     renameSession,
+    generateTitle,
     deleteSession,
   };
 }

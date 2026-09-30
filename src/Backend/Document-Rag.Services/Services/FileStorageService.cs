@@ -45,6 +45,6 @@ public class FileStorageService(IOptions<FileStorageOptions> options, ILogger<Fi
     private static string Sanitize(string fileName)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        return new string(fileName.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        return new string([.. fileName.Select(c => invalid.Contains(c) ? '_' : c)]);
     }
 }

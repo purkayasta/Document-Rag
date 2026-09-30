@@ -14,12 +14,13 @@ else
 fi
 
 step "Removing bin/ and obj/ folders"
-mapfile -t dirs < <(find "$root" -depth -type d \( -name bin -o -name obj \))
-for d in "${dirs[@]}"; do
+count=0
+while IFS= read -r d; do
     echo "  deleting $d"
     rm -rf "$d"
-done
-echo "  removed ${#dirs[@]} folder(s)"
+    count=$((count + 1))
+done < <(find "$root" -depth -type d \( -name bin -o -name obj \))
+echo "  removed $count folder(s)"
 
 solution="$root/Document-Rag.slnx"
 

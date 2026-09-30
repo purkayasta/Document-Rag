@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -41,12 +42,12 @@ public class ChatService(
     public async IAsyncEnumerable<ChatStreamEvent> StreamAnswerAsync(long sessionId, string content,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var session = await db.Sessions.FindAsync([sessionId], cancellationToken);
+        var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
         if (session is null) yield break;
 
         logger.LogInformation("Message received in session {SessionId} ({SessionName})", sessionId, session.Title);
 
-        var priorMessages = await sessionService.GetMessagesAsync(sessionId, cancellationToken) ?? [];
+        IReadOnlyList<Message> priorMessages = [.. await sessionService.GetMessagesAsync(sessionId, cancellationToken) ?? []];
 
         await sessionService.AddMessageAsync(sessionId, MessageRole.User, content, cancellationToken: cancellationToken);
 
@@ -119,32 +120,5 @@ public class ChatService(
         logger.LogInformation("Streamed answer for session {SessionId} ({SessionName}, {Length} chars)", sessionId, session.Title, fullResponse.Length);
 
         yield return new ChatCompleted(assistantMessage.Id, NoContext: false, promptTokens, completionTokens, citations, searchTokens);
-
-        if (session.Title == "New Conversation")
-            _ = GenerateSessionTitleAsync(session, content);
-    }
-
-    private async Task GenerateSessionTitleAsync(Session session, string firstQuestion)
-    {
-        try
-        {
-            var titleSession = await agent.CreateSessionAsync();
-            var result = await agent.RunAsync(
-                "Generate a concise 4-6 word title for a conversation that starts with the following question. " +
-                "Return ONLY the title. No quotes, no punctuation at the end.\n\n" + firstQuestion,
-                titleSession);
-
-            var title = result.Text?.Trim();
-            if (!string.IsNullOrWhiteSpace(title))
-            {
-                var trimmedTitle = title[..Math.Min(title.Length, 100)];
-                await sessionService.RenameSessionAsync(session.Id, trimmedTitle);
-                logger.LogInformation("Generated title for session {SessionId} ({SessionName})", session.Id, trimmedTitle);
-            }
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Title generation failed for session {SessionId} ({SessionName}) — staying as \"New Conversation\".", session.Id, session.Title);
-        }
     }
 }
