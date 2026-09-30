@@ -1,20 +1,19 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Menu } from "lucide-react";
-import { NavLink, Outlet, useNavigate, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ModeToggle } from "@/components/mode-toggle";
 import { Sidebar } from "@/components/Sidebar";
 import { useSessions } from "@/hooks/useSessions";
+import { Link, navigate, usePathname } from "@/lib/router";
+import { NotFoundPage, useCurrentRoute } from "@/routes";
 
-export type RootOutletContext = { onReplyCompleted: (sessionId: number) => void };
-
-const linkClass = ({ isActive }: { isActive: boolean }) =>
-  isActive ? "text-foreground" : "text-muted-foreground";
+const linkClass = (isActive: boolean) => (isActive ? "text-foreground" : "text-muted-foreground");
 
 export function RootLayout() {
-  const navigate = useNavigate();
-  const { sessionId } = useParams();
+  const pathname = usePathname();
+  const route = useCurrentRoute();
+  const sessionId = route?.params.sessionId;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const {
@@ -69,20 +68,20 @@ export function RootLayout() {
         >
           <Menu />
         </Button>
-        <NavLink to="/" className="font-medium text-foreground">
+        <Link to="/" className="font-medium text-foreground">
           Document Rag
-        </NavLink>
+        </Link>
         <nav className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/" className={linkClass(pathname === "/")} />}>
             Chat
           </Button>
-          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/documents" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/documents" className={linkClass(pathname === "/documents")} />}>
             Documents
           </Button>
-          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/logs" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/logs" className={linkClass(pathname === "/logs")} />}>
             Logs
           </Button>
-          <Button variant="ghost" size="sm" nativeButton={false} render={<NavLink to="/health" className={linkClass} />}>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/health" className={linkClass(pathname === "/health")} />}>
             Health
           </Button>
         </nav>
@@ -102,7 +101,13 @@ export function RootLayout() {
         </Sheet>
 
         <main className="min-w-0 flex-1">
-          <Outlet context={{ onReplyCompleted: generateTitle } satisfies RootOutletContext} />
+          <Suspense>
+            {route ? (
+              <route.Page params={route.params} onReplyCompleted={generateTitle} />
+            ) : (
+              <NotFoundPage pathname={pathname} />
+            )}
+          </Suspense>
         </main>
       </div>
     </div>

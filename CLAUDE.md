@@ -39,10 +39,11 @@ dependency for inference or storage.
 
 **Frontend** — `src/Frontend/document-rag-ui`, separate Vite/React project (not part of
 the .NET solution):
-- React 19, react-router v8, Vite 8 (React Compiler enabled — no manual
+- React 19, in-house History-API router (`src/lib/router.tsx`), Vite 8 (React Compiler enabled — no manual
   `useMemo`/`useCallback`).
 - Tailwind CSS v4 + shadcn/ui (`@base-ui/react`, `class-variance-authority`).
-- `react-dropzone`, `react-markdown`, `sonner`, `next-themes`, `lucide-react`.
+- `react-markdown` (+ `remark-gfm`, `rehype-highlight`), `sonner`, `lucide-react`, Geist font.
+  Dark mode and drag-and-drop upload are in-house (`theme-provider.tsx`, `DocumentUpload.tsx`).
 - No state-management library — local component/hook state only.
 - Lint: `oxlint`.
 - Dev server on `:5173`, proxies `/api/*` → `http://localhost:5240` (prefix stripped).

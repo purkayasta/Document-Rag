@@ -6,21 +6,29 @@ backend (logs, health).
 
 ## Stack
 
-- **React 19** + **react-router v8** (`createBrowserRouter`) for client-side routing.
+- **React 19**, with a small in-house router (`src/lib/router.tsx`: `usePathname`,
+  `navigate`, `Link`; `src/lib/matchPath.ts` for `/chat/:sessionId`-style params) built on
+  the History API. It replaced react-router to cut ~90 kB from the entry chunk — the app
+  only needs path matching and links, no loaders/actions/blocking.
 - **Vite 8** as the build tool, with the React Compiler enabled
   (`babel-plugin-react-compiler` via `@rolldown/plugin-babel`) — no manual `useMemo`/
   `useCallback` idiom required for this codebase's components.
 - **Tailwind CSS v4** (`@tailwindcss/vite`) + **shadcn/ui** components (`components.json`
   present) built on `@base-ui/react`, `class-variance-authority`, `clsx`/`tailwind-merge`.
-- `react-dropzone` (file upload), `react-markdown` (chat message rendering), `sonner`
-  (toasts), `next-themes` (dark mode), `lucide-react` (icons).
+- `react-markdown` + `remark-gfm` + `rehype-highlight` render assistant replies (styled
+  with `@tailwindcss/typography`); they live in the lazily loaded `MarkdownContent` chunk.
+- Font: bundled Geist (`@fontsource-variable/geist`), no external font requests.
+- `sonner` (toasts), `lucide-react` (icons). Dark mode (`theme-provider.tsx`) and
+  drag-and-drop upload (`DocumentUpload.tsx`, native file input + drag events) are in-house.
 - No state-management library — local component/hook state only, no Redux/Zustand/React
   Query. Matches the app's scope: a handful of pages, no complex shared client state.
 - Lint: `oxlint`.
 
 ## Routes (`src/routes.tsx`)
 
-All routes render inside `RootLayout`:
+All routes render inside `RootLayout`, which resolves the current route with
+`useCurrentRoute()` and renders its page (each page is `React.lazy`-loaded, so it ships as
+its own chunk). Pages receive `PageProps` (`params`, `onReplyCompleted`):
 
 | Route | Page | Purpose |
 |---|---|---|
@@ -29,6 +37,7 @@ All routes render inside `RootLayout`:
 | `/documents` | `DocumentsPage` | Upload, list, delete documents |
 | `/logs` | `LogsPage` | Live backend log stream |
 | `/health` | `HealthPage` | DB / embedding model / chat model status |
+| anything else | `NotFoundPage` | "Page not found" screen with the bad path and a link back to chat |
 
 ## Layout
 
@@ -36,12 +45,12 @@ All routes render inside `RootLayout`:
 flowchart TD
     RootLayout --> Header["Header markup (inline in RootLayout.tsx):<br/>brand, nav links, dark-mode toggle, mobile menu"]
     RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
-    RootLayout --> Outlet["<Outlet/> → current page"]
+    RootLayout --> Outlet["useCurrentRoute() → current page"]
     Sidebar -->|useSessions, lifted to RootLayout| Outlet
 ```
 
 `useSessions` (session list state — select/rename/delete) lives at the `RootLayout`
-level, above the router outlet, and is threaded down into `Sidebar` — this is why
+level, above the rendered page, and is threaded down into `Sidebar` — this is why
 renaming or deleting a session from the sidebar is reflected immediately regardless of
 which page is currently open.
 

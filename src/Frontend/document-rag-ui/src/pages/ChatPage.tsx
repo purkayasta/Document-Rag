@@ -1,14 +1,11 @@
-import { useOutletContext, useParams } from "react-router";
 import { Button } from "@/components/ui/button";
 import { MessageList } from "@/components/MessageList";
 import { MessageInput } from "@/components/MessageInput";
 import { useMessages } from "@/hooks/useMessages";
-import type { RootOutletContext } from "@/layouts/RootLayout";
+import type { PageProps } from "@/routes";
 
-export function ChatPage() {
-  const { sessionId } = useParams();
-  const { onReplyCompleted } = useOutletContext<RootOutletContext>();
-  const id = sessionId ? Number(sessionId) : undefined;
+export function ChatPage({ params, onReplyCompleted }: PageProps) {
+  const id = params.sessionId ? Number(params.sessionId) : undefined;
   const { messages, loading, sending, sendMessage, failedContent, retryLastMessage } = useMessages(id, onReplyCompleted);
 
   return (

@@ -67,7 +67,7 @@ Full design write-up, including the trade-offs behind each choice, lives in
 | Layer | Stack |
 |---|---|
 | Backend | .NET 10, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` (Ollama-backed), Serilog |
-| Frontend | React 19, Vite, TypeScript, React Router, Tailwind CSS v4, shadcn/ui |
+| Frontend | React 19, Vite, TypeScript, Tailwind CSS v4, shadcn/ui |
 | Data | PostgreSQL 16 + pgvector (HNSW cosine indexes) |
 | LLM/Embeddings | Ollama, local — `nomic-embed-text` (768-dim) + `phi4-mini` |
 

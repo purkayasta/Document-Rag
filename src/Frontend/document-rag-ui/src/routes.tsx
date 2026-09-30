@@ -1,17 +1,33 @@
-import { createBrowserRouter } from "react-router";
-import { RootLayout } from "@/layouts/RootLayout";
+import { lazy, type ComponentType } from "react";
+import { matchPath } from "@/lib/matchPath";
+import { usePathname } from "@/lib/router";
+
+export interface PageProps {
+  params: Record<string, string>;
+  onReplyCompleted: (sessionId: number) => void;
+}
 
 // Pages load on first visit so each route ships in its own chunk.
-export const router = createBrowserRouter([
-  {
-    path: "/",
-    element: <RootLayout />,
-    children: [
-      { index: true, lazy: async () => ({ Component: (await import("@/pages/ChatPage")).ChatPage }) },
-      { path: "chat/:sessionId", lazy: async () => ({ Component: (await import("@/pages/ChatPage")).ChatPage }) },
-      { path: "documents", lazy: async () => ({ Component: (await import("@/pages/DocumentsPage")).DocumentsPage }) },
-      { path: "logs", lazy: async () => ({ Component: (await import("@/pages/LogsPage")).LogsPage }) },
-      { path: "health", lazy: async () => ({ Component: (await import("@/pages/HealthPage")).HealthPage }) },
-    ],
-  },
-]);
+const ChatPage = lazy(async () => ({ default: (await import("@/pages/ChatPage")).ChatPage }));
+const DocumentsPage = lazy(async () => ({ default: (await import("@/pages/DocumentsPage")).DocumentsPage }));
+const LogsPage = lazy(async () => ({ default: (await import("@/pages/LogsPage")).LogsPage }));
+const HealthPage = lazy(async () => ({ default: (await import("@/pages/HealthPage")).HealthPage }));
+export const NotFoundPage = lazy(async () => ({ default: (await import("@/pages/NotFoundPage")).NotFoundPage }));
+
+const routes: { path: string; Page: ComponentType<PageProps> }[] = [
+  { path: "/", Page: ChatPage },
+  { path: "/chat/:sessionId", Page: ChatPage },
+  { path: "/documents", Page: DocumentsPage },
+  { path: "/logs", Page: LogsPage },
+  { path: "/health", Page: HealthPage },
+];
+
+/** The route matching the current URL, with its params; undefined when nothing matches. */
+export function useCurrentRoute() {
+  const pathname = usePathname();
+  for (const { path, Page } of routes) {
+    const params = matchPath(path, pathname);
+    if (params) return { Page, params };
+  }
+  return undefined;
+}
