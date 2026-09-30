@@ -2,10 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Microsoft.Agents.AI;
 using Document_Rag.Services.Models;
-using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Services;
 
@@ -31,21 +29,15 @@ public sealed class ChatService(
     AIAgent agent,
     IVectorSearchService vectorSearch,
     IPromptBuilder promptBuilder,
-    IOptions<OllamaOptions> ollamaOptions,
-    IOptions<RagOptions> ragOptions,
     ILogger<ChatService> logger) : IChatService
 {
     public async IAsyncEnumerable<ChatStreamEvent> StreamAnswerAsync(long sessionId, string content,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var cachedMessages = await sessionService.GetMessagesAsync(sessionId, cancellationToken);
-        if (cachedMessages is null) yield break;
+        var priorMessages = await sessionService.GetMessagesAsync(sessionId, cancellationToken);
+        if (priorMessages is null) yield break;
 
         logger.LogInformation("Message received in session {SessionId}", sessionId);
-
-        IReadOnlyList<Message> priorMessages = [.. cachedMessages];
-
-        await sessionService.AddMessageAsync(sessionId, MessageRole.User, content, cancellationToken: cancellationToken);
 
         var embeddingResult = await embeddingGenerator.GenerateAsync([content], cancellationToken: cancellationToken);
         var searchTokens = (int?)embeddingResult.Usage?.InputTokenCount;
@@ -55,10 +47,11 @@ public sealed class ChatService(
 
         if (turnContext is null)
         {
+            await sessionService.AddMessageAsync(sessionId, MessageRole.User, content, cancellationToken: cancellationToken);
             var noContextMsg = await sessionService.AddMessageAsync(
                 sessionId,
                 MessageRole.Assistant,
-                "I couldn't find relevant information in the uploaded documents to answer that question.",
+                PromptBuilder.NoContextAnswer,
                 searchTokens: searchTokens,
                 cancellationToken: cancellationToken);
 
@@ -68,18 +61,12 @@ public sealed class ChatService(
 
         var messages = promptBuilder.BuildConversation(priorMessages, turnContext, content);
 
-        var runOptions = new ChatClientAgentRunOptions(new ChatOptions
-        {
-            MaxOutputTokens = ragOptions.Value.ReservedAnswerTokens,
-            AdditionalProperties = new() { ["num_ctx"] = ollamaOptions.Value.NumCtx }
-        });
-
         var agentSession = await agent.CreateSessionAsync(cancellationToken);
         var fullResponse = new StringBuilder();
         int? promptTokens = null;
         int? completionTokens = null;
 
-        await foreach (var update in agent.RunStreamingAsync(messages, agentSession, runOptions, cancellationToken))
+        await foreach (var update in agent.RunStreamingAsync(messages, agentSession, cancellationToken: cancellationToken))
         {
             foreach (var usage in update.Contents.OfType<UsageContent>())
             {
@@ -94,6 +81,7 @@ public sealed class ChatService(
 
         var citations = turnContext.ToCitations();
 
+        await sessionService.AddMessageAsync(sessionId, MessageRole.User, content, cancellationToken: cancellationToken);
         var assistantMessage = await sessionService.AddMessageAsync(
             sessionId, MessageRole.Assistant, fullResponse.ToString(), promptTokens, completionTokens, citations, searchTokens,
             cancellationToken);

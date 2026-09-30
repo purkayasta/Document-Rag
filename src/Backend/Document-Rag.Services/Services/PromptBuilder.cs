@@ -25,6 +25,9 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         or fabricate. Cite every claim with [Source: filename].
         """;
 
+    public const string NoContextAnswer =
+        "I couldn't find relevant information in the uploaded documents to answer that question.";
+
     private float RelevanceThreshold => ragOptions.Value.RelevanceThreshold;
 
     public TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)

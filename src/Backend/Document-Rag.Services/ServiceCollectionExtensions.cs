@@ -35,8 +35,16 @@ public static class ServiceCollectionExtensions
         services.AddEmbeddingGenerator(
             new OllamaEmbeddingGenerator(ollamaOptions.BaseUrl, modelId: ollamaOptions.EmbeddingModel));
 
-        services.AddSingleton<AIAgent>(_ => chatClient.AsAIAgent(
-            instructions: PromptBuilder.StaticInstructions));
+        var ragOptions = configuration.GetSection("Rag").Get<RagOptions>()!;
+
+        services.AddSingleton<AIAgent>(_ => chatClient.AsBuilder()
+            .ConfigureOptions(options =>
+            {
+                options.MaxOutputTokens ??= ragOptions.ReservedAnswerTokens;
+                (options.AdditionalProperties ??= new())["num_ctx"] = ollamaOptions.NumCtx;
+            })
+            .Build()
+            .AsAIAgent(instructions: PromptBuilder.StaticInstructions));
 
         services.AddMemoryCache();
         services.AddSingleton<ISessionCache, SessionCacheService>();

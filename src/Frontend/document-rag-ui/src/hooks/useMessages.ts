@@ -70,7 +70,7 @@ export function useMessages(sessionId: number | undefined, onReplyCompleted: (se
       } catch (err) {
         console.error("Failed to send message:", err);
         toast.error(err instanceof Error ? err.message : "Failed to send message");
-        setMessages((prev) => prev.slice(0, -1));
+        setMessages((prev) => prev.slice(0, -2));
         setFailedContent(content);
       } finally {
         setSending(false);
