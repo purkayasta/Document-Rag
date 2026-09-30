@@ -11,7 +11,8 @@ export function ChatPage({ params, onReplyCompleted }: PageProps) {
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">
-        <MessageList messages={messages} loading={loading} />
+        {/* Keyed by session so scroll-follow state starts fresh for each conversation. */}
+        <MessageList key={id ?? "none"} messages={messages} loading={loading} />
       </div>
       {failedContent && (
         <div className="flex items-center justify-between gap-2 border-t bg-destructive/10 px-3 py-2 text-sm text-destructive">

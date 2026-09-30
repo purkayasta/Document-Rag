@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { sessionService } from "@/services/sessionService";
-import type { SessionListItemDto } from "@/types";
+import type { PagedResult, SessionListItemDto } from "@/types";
 
 export function useSessions() {
   const [sessions, setSessions] = useState<SessionListItemDto[]>([]);
@@ -9,22 +9,38 @@ export function useSessions() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    try {
-      const result = await sessionService.list(1);
-      setSessions(result.items);
-      setPage(result.page);
-      setTotalPages(result.totalPages);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load sessions");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  function showFirstPage(result: PagedResult<SessionListItemDto>) {
+    setSessions(result.items);
+    setPage(result.page);
+    setTotalPages(result.totalPages);
+  }
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    let cancelled = false;
+    sessionService
+      .list(1)
+      .then((result) => {
+        if (!cancelled) showFirstPage(result);
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(err instanceof Error ? err.message : "Failed to load sessions");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Reloads the first page after a mutation so the list reflects the server's order and titles. */
+  async function refresh() {
+    try {
+      showFirstPage(await sessionService.list(1));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load sessions");
+    }
+  }
 
   async function loadMore() {
     if (page >= totalPages) return;

@@ -6,8 +6,8 @@ backend (logs, health).
 
 ## Stack
 
-- **React 19**, with a small in-house router (`src/lib/router.tsx`: `usePathname`,
-  `navigate`, `Link`; `src/lib/matchPath.ts` for `/chat/:sessionId`-style params) built on
+- **React 19**, with a small in-house router (`src/lib/router.ts`: `usePathname`,
+  `navigate`; `src/components/Link.tsx`; `src/lib/matchPath.ts` for `/chat/:sessionId`-style params) built on
   the History API. It replaced react-router to cut ~90 kB from the entry chunk — the app
   only needs path matching and links, no loaders/actions/blocking.
 - **Vite 8** as the build tool, with the React Compiler enabled
@@ -18,13 +18,13 @@ backend (logs, health).
 - `react-markdown` + `remark-gfm` + `rehype-highlight` render assistant replies (styled
   with `@tailwindcss/typography`); they live in the lazily loaded `MarkdownContent` chunk.
 - Font: bundled Geist (`@fontsource-variable/geist`), no external font requests.
-- `sonner` (toasts), `lucide-react` (icons). Dark mode (`theme-provider.tsx`) and
+- `sonner` (toasts), `lucide-react` (icons). Dark mode (`theme-provider.tsx`, `useTheme` in `lib/theme.ts`) and
   drag-and-drop upload (`DocumentUpload.tsx`, native file input + drag events) are in-house.
 - No state-management library — local component/hook state only, no Redux/Zustand/React
   Query. Matches the app's scope: a handful of pages, no complex shared client state.
 - Lint: `oxlint`.
 
-## Routes (`src/routes.tsx`)
+## Routes (`src/routes.ts`)
 
 All routes render inside `RootLayout`, which resolves the current route with
 `useCurrentRoute()` and renders its page (each page is `React.lazy`-loaded, so it ships as

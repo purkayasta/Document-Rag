@@ -1,12 +1,11 @@
 import { FileQuestion } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Link } from "@/lib/router";
+import { Link } from "@/components/Link";
+import { usePathname } from "@/lib/router";
 
-interface NotFoundPageProps {
-  pathname: string;
-}
+export function NotFoundPage() {
+  const pathname = usePathname();
 
-export function NotFoundPage({ pathname }: NotFoundPageProps) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
       <FileQuestion className="size-12 text-muted-foreground" aria-hidden />

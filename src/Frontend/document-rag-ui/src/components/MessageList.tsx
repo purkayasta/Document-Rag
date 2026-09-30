@@ -22,10 +22,6 @@ export function MessageList({ messages, loading }: MessageListProps) {
     if (isNearBottom) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isNearBottom]);
 
-  useEffect(() => {
-    if (loading) setIsNearBottom(true);
-  }, [loading]);
-
   function handleScroll() {
     const el = viewportRef.current;
     if (!el) return;

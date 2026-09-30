@@ -5,15 +5,16 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ModeToggle } from "@/components/mode-toggle";
 import { Sidebar } from "@/components/Sidebar";
 import { useSessions } from "@/hooks/useSessions";
-import { Link, navigate, usePathname } from "@/lib/router";
-import { NotFoundPage, useCurrentRoute } from "@/routes";
+import { Link } from "@/components/Link";
+import { navigate, usePathname } from "@/lib/router";
+import { useCurrentRoute } from "@/routes";
 
 const linkClass = (isActive: boolean) => (isActive ? "text-foreground" : "text-muted-foreground");
 
 export function RootLayout() {
   const pathname = usePathname();
   const route = useCurrentRoute();
-  const sessionId = route?.params.sessionId;
+  const sessionId = route.params.sessionId;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const {
@@ -102,11 +103,7 @@ export function RootLayout() {
 
         <main className="min-w-0 flex-1">
           <Suspense>
-            {route ? (
-              <route.Page params={route.params} onReplyCompleted={generateTitle} />
-            ) : (
-              <NotFoundPage pathname={pathname} />
-            )}
+            <route.Page params={route.params} onReplyCompleted={generateTitle} />
           </Suspense>
         </main>
       </div>

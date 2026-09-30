@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle, RefreshCw } from "lucide-react";
 import { healthService, type HealthReport } from "@/services/healthService";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,27 +12,44 @@ const labels: Record<keyof HealthReport, string> = {
   chatModel: "Chat Model",
 };
 
+interface HealthResult {
+  report: HealthReport | null;
+  error: string | null;
+}
+
+async function checkHealth(): Promise<HealthResult> {
+  try {
+    return { report: await healthService.check(), error: null };
+  } catch (e) {
+    return { report: null, error: e instanceof Error ? e.message : "Failed to reach the server" };
+  }
+}
+
 export function HealthPage() {
   const [report, setReport] = useState<HealthReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setReport(await healthService.check());
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to reach the server");
-      setReport(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  function showResult(result: HealthResult) {
+    setReport(result.report);
+    setError(result.error);
+    setLoading(false);
+  }
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    checkHealth().then((result) => {
+      if (!cancelled) showResult(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function refresh() {
+    setLoading(true);
+    showResult(await checkHealth());
+  }
 
   const checks = report
     ? (Object.keys(labels) as (keyof HealthReport)[]).map((key) => ({
@@ -48,7 +65,7 @@ export function HealthPage() {
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-medium">System Health</h1>
-        <Button size="sm" variant="outline" onClick={load} disabled={loading} className="gap-1.5">
+        <Button size="sm" variant="outline" onClick={refresh} disabled={loading} className="gap-1.5">
           <RefreshCw className={loading ? "animate-spin" : ""} /> Refresh
         </Button>
       </div>

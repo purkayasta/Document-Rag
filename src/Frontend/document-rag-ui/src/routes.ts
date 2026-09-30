@@ -12,7 +12,9 @@ const ChatPage = lazy(async () => ({ default: (await import("@/pages/ChatPage"))
 const DocumentsPage = lazy(async () => ({ default: (await import("@/pages/DocumentsPage")).DocumentsPage }));
 const LogsPage = lazy(async () => ({ default: (await import("@/pages/LogsPage")).LogsPage }));
 const HealthPage = lazy(async () => ({ default: (await import("@/pages/HealthPage")).HealthPage }));
-export const NotFoundPage = lazy(async () => ({ default: (await import("@/pages/NotFoundPage")).NotFoundPage }));
+const NotFoundPage = lazy(async () => ({ default: (await import("@/pages/NotFoundPage")).NotFoundPage }));
+
+const noParams: Record<string, string> = {};
 
 const routes: { path: string; Page: ComponentType<PageProps> }[] = [
   { path: "/", Page: ChatPage },
@@ -22,12 +24,12 @@ const routes: { path: string; Page: ComponentType<PageProps> }[] = [
   { path: "/health", Page: HealthPage },
 ];
 
-/** The route matching the current URL, with its params; undefined when nothing matches. */
+/** The route matching the current URL, with its params; falls back to NotFoundPage. */
 export function useCurrentRoute() {
   const pathname = usePathname();
   for (const { path, Page } of routes) {
     const params = matchPath(path, pathname);
     if (params) return { Page, params };
   }
-  return undefined;
+  return { Page: NotFoundPage, params: noParams };
 }
