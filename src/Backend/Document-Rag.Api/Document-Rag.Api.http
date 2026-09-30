@@ -4,8 +4,8 @@
 GET {{Document_Rag.Api_HostAddress}}/health
 Accept: application/json
 
-### Upload a document (multipart) — 201 { id, fileName, status: "Processing" }; 409 on duplicate content.
-### Indexing (convert/chunk/embed/tag) runs in the background — poll GET /documents/{id} for the status flip.
+### Upload a document (multipart) — 201 { id, fileName, status: "Pending" }; 400 on bad type/size (>15 MB); 409 on duplicate content.
+### Indexing (convert/chunk/embed/tag) runs in the background — poll GET /documents/{id} for Pending → Processing → Completed/Failed.
 POST {{Document_Rag.Api_HostAddress}}/documents
 Content-Type: multipart/form-data; boundary=----DocBoundary
 
@@ -17,8 +17,12 @@ Content-Type: text/markdown
 This is a sample document.
 ------DocBoundary--
 
-### List all documents with tags, chunk counts + processing status
+### List documents (paged, newest first; defaults page=1, pageSize=20) — { items, page, pageSize, totalCount, totalPages }
 GET {{Document_Rag.Api_HostAddress}}/documents
+Accept: application/json
+
+### List documents — a specific page
+GET {{Document_Rag.Api_HostAddress}}/documents?page=2&pageSize=10
 Accept: application/json
 
 ### Get a single document (poll its processing status / error)
@@ -29,14 +33,17 @@ Accept: application/json
 GET {{Document_Rag.Api_HostAddress}}/documents/stats
 Accept: application/json
 
-### Delete a document (cascades chunks + removes file)
+### Delete a document (cascades chunks + removes file) — 204; 404 if missing
 DELETE {{Document_Rag.Api_HostAddress}}/documents/1
+
+### Retry a failed document — resets it to Pending and re-queues ingestion; 204, or 404 if missing / not Failed
+POST {{Document_Rag.Api_HostAddress}}/documents/1/retry
 
 ### Create a new conversation session — 201 Created
 POST {{Document_Rag.Api_HostAddress}}/sessions
 Accept: application/json
 
-### Ask a question — streams the answer back as SSE (data: {"type":"token",...} / {"type":"done",...})
+### Ask a question — streams the answer back as SSE (data: {"type":"token",...} / {"type":"done",...} / {"type":"error","message":...}); the turn is saved only if it succeeds
 POST {{Document_Rag.Api_HostAddress}}/sessions/1/messages
 Content-Type: application/json
 
@@ -48,8 +55,12 @@ Content-Type: application/json
 GET {{Document_Rag.Api_HostAddress}}/sessions/1/messages
 Accept: application/json
 
-### List all sessions (sidebar) — newest-active-first with preview
+### List sessions (sidebar, paged; defaults page=1, pageSize=20) — newest-active-first with preview
 GET {{Document_Rag.Api_HostAddress}}/sessions
+Accept: application/json
+
+### List sessions — a specific page
+GET {{Document_Rag.Api_HostAddress}}/sessions?page=2&pageSize=10
 Accept: application/json
 
 ### Get a single session with all its messages

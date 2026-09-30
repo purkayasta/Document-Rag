@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { documentService } from "@/services/documentService";
 import type { DocumentDto } from "@/types";
@@ -12,6 +12,26 @@ export interface UploadingFile {
 const IN_FLIGHT_STATUSES = new Set(["Pending", "Processing"]);
 const POLL_INTERVAL_MS = 2000;
 
+interface DocumentPages {
+  items: DocumentDto[];
+  page: number;
+  totalPages: number;
+}
+
+/** Fetches pages 1..upToPage and concatenates them, so a refresh keeps everything already loaded. */
+async function fetchDocumentsThroughPage(upToPage: number): Promise<DocumentPages> {
+  let items: DocumentDto[] = [];
+  let page = 1;
+  let totalPages = 1;
+  for (let p = 1; p <= upToPage; p++) {
+    const result = await documentService.list(p);
+    items = items.concat(result.items);
+    page = result.page;
+    totalPages = result.totalPages;
+  }
+  return { items, page, totalPages };
+}
+
 export function useDocuments() {
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
   const [page, setPage] = useState(1);
@@ -19,48 +39,58 @@ export function useDocuments() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState<UploadingFile[]>([]);
 
-  const loadThroughPage = useCallback(async (upToPage: number) => {
-    let items: DocumentDto[] = [];
-    let lastPage = 1;
-    let lastTotalPages = 1;
-    for (let p = 1; p <= upToPage; p++) {
-      const result = await documentService.list(p);
-      items = items.concat(result.items);
-      lastPage = result.page;
-      lastTotalPages = result.totalPages;
-    }
-    setDocuments(items);
-    setPage(lastPage);
-    setTotalPages(lastTotalPages);
-  }, []);
+  const hasInFlightDocument = documents.some((d) => IN_FLIGHT_STATUSES.has(d.status));
 
-  const refresh = useCallback(async () => {
-    try {
-      await loadThroughPage(page);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load documents");
-    } finally {
-      setLoading(false);
-    }
-  }, [loadThroughPage, page]);
+  function showDocuments(result: DocumentPages) {
+    setDocuments(result.items);
+    setPage(result.page);
+    setTotalPages(result.totalPages);
+  }
 
   useEffect(() => {
-    loadThroughPage(1)
-      .catch((err) => toast.error(err instanceof Error ? err.message : "Failed to load documents"))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+    fetchDocumentsThroughPage(1)
+      .then((result) => {
+        if (!cancelled) showDocuments(result);
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(err instanceof Error ? err.message : "Failed to load documents");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  // Poll while any document is still being ingested, so status flips show up without a manual refresh.
   useEffect(() => {
-    const hasInFlightDocument = documents.some((d) => IN_FLIGHT_STATUSES.has(d.status));
     if (!hasInFlightDocument) return;
 
+    let cancelled = false;
     const interval = setInterval(() => {
-      loadThroughPage(page).catch(() => {});
+      fetchDocumentsThroughPage(page)
+        .then((result) => {
+          if (!cancelled) showDocuments(result);
+        })
+        .catch(() => {}); // transient poll failure — the next tick retries
     }, POLL_INTERVAL_MS);
 
-    return () => clearInterval(interval);
-  }, [documents, page, loadThroughPage]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [hasInFlightDocument, page]);
+
+  /** Reloads every page loaded so far after a mutation, keeping the user's scroll depth. */
+  async function refresh() {
+    try {
+      showDocuments(await fetchDocumentsThroughPage(page));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load documents");
+    }
+  }
 
   async function loadMore() {
     if (page >= totalPages) return;
