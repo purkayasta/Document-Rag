@@ -52,7 +52,6 @@ export interface DocumentDto {
   id: number;
   fileName: string;
   chunkCount: number;
-  tags: string[];
   createdAt: string;
   status: "Pending" | "Processing" | "Completed" | "Failed";
   error?: string | null;

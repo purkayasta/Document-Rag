@@ -9,6 +9,7 @@ export interface HealthReport {
   database: HealthCheck;
   embeddingModel: HealthCheck;
   chatModel: HealthCheck;
+  enrichmentModel: HealthCheck;
 }
 
 export const healthService = {

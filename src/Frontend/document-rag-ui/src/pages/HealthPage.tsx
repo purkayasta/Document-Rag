@@ -10,6 +10,7 @@ const labels: Record<keyof HealthReport, string> = {
   database: "Database",
   embeddingModel: "Embedding Model",
   chatModel: "Chat Model",
+  enrichmentModel: "Enrichment Model",
 };
 
 interface HealthResult {
@@ -93,7 +94,7 @@ export function HealthPage() {
           {error && <p className="text-sm text-red-500">{error}</p>}
 
           {loading &&
-            [0, 1, 2].map((i) => <Skeleton key={i} className="h-9 w-full" />)}
+            [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-9 w-full" />)}
 
           {!loading &&
             !error &&

@@ -1,17 +1,6 @@
 import { http, extractErrorMessage } from "@/services/http";
-import type { CitationDto, MessageDto } from "@/types";
-
-export interface ChatEvent {
-  type: "token" | "done" | "error";
-  content?: string;
-  message?: string;
-  messageId?: number;
-  noContext?: boolean;
-  promptTokens?: number | null;
-  completionTokens?: number | null;
-  searchTokens?: number | null;
-  citations?: CitationDto[];
-}
+import { parseChatEvents, type ChatEvent, type ChatMode } from "@/services/ChatEvent";
+import type { MessageDto } from "@/types";
 
 export const messageService = {
   list: (sessionId: number): Promise<MessageDto[]> => http(`/sessions/${sessionId}/messages`),
@@ -19,13 +8,19 @@ export const messageService = {
   async send(
     sessionId: number,
     content: string,
-    onToken: (token: string) => void,
-    onDone: (event: ChatEvent) => void,
+    mode: ChatMode,
+    handlers: {
+      onToken: (token: string) => void;
+      onProgress: (checked: number, total: number) => void;
+      onDone: (event: ChatEvent) => void;
+    },
+    signal?: AbortSignal,
   ): Promise<void> {
     const response = await fetch(`/api/sessions/${sessionId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, mode }),
+      signal,
     });
     if (!response.ok || !response.body) throw new Error(await extractErrorMessage(response));
 
@@ -38,14 +33,13 @@ export const messageService = {
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() ?? "";
+      const { events, rest } = parseChatEvents(buffer);
+      buffer = rest;
 
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        const event = JSON.parse(line.slice(6)) as ChatEvent;
-        if (event.type === "token" && event.content !== undefined) onToken(event.content);
-        if (event.type === "done") onDone(event);
+      for (const event of events) {
+        if (event.type === "token" && event.content !== undefined) handlers.onToken(event.content);
+        if (event.type === "progress") handlers.onProgress(event.checked ?? 0, event.total ?? 0);
+        if (event.type === "done") handlers.onDone(event);
         if (event.type === "error") throw new Error(event.message ?? "Failed to send message");
       }
     }

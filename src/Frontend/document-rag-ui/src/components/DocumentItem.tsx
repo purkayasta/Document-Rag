@@ -1,6 +1,5 @@
 import { Trash2, RotateCw, Clock, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { DocumentDto } from "@/types";
 
@@ -38,15 +37,6 @@ export function DocumentItem({ document, index, onDelete, onRetry }: DocumentIte
           <p className="truncate text-foreground" title={document.fileName}>
             {document.fileName}
           </p>
-          {document.tags.length > 0 && (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {document.tags.map((tag) => (
-                <Badge key={tag} variant="outline" className="text-xs">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          )}
         </div>
         {isFailed && (
           <Button
