@@ -24,8 +24,8 @@ logic ever diverges, update both in the same change.
 there is no Vitest/Jest. Test files are excluded from `tsconfig.app.json` (they use
 `node:test`/`node:assert` types, which the app build doesn't load).
 
-**Why:** the only unit-tested logic so far is small and pure (`matchPath`); a test
-framework would be the heaviest dev dependency in the project for two tests.
+**Why:** the unit-tested frontend logic is small and pure (`matchPath`, `parseChatEvents`); a test
+framework would be the heaviest dev dependency in the project for so few tests.
 
 **How to apply:** requires Node 22.18+. Keep tested logic in plain `.ts` modules without
 JSX or `@/` path aliases (Node doesn't resolve them); import with a relative path and the
@@ -49,3 +49,15 @@ should only change when someone upgrades it deliberately.
 them would break the next `shadcn add`.
 
 **How to apply:** everywhere else, keep components and hooks/helpers in separate files.
+
+## Backend tests: xUnit, pure logic only
+
+`src/Backend/Document-Rag.Tests` (xUnit, in `Document-Rag.slnx`) covers `MarkdownBlockParser`,
+`ChunkPacker`/`ChunkingService`, and `PromptBuilder`/`TurnContext`. Run `dotnet test
+src/Backend/Document-Rag.Tests`. Fixtures use `Options.Create(new RagOptions{...})` and
+`NullLogger`; no mocking library.
+
+**Why:** these are the pure, branch-heavy pieces; anything touching Postgres or Ollama is out of
+scope (verification never starts Docker/Ollama).
+
+**How to apply:** keep new tests on pure classes, `sealed`, with `Method_Condition_Result` names.

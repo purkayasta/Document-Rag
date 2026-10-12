@@ -27,12 +27,14 @@ dependency for inference, storage, or fonts/assets.
 
 ## Tech Stack
 
-**Backend** — `src/Backend/Document-Rag.slnx`, two .NET 10 projects:
+**Backend** — `src/Backend/Document-Rag.slnx`, three .NET 10 projects:
 - `Document-Rag.Api` — ASP.NET Core minimal API host (`:5240`), routing/DI wiring only
   (`Endpoints/`, `Dtos/`, `Middlewares/`, `Configurations/`).
 - `Document-Rag.Services` — class library; all business logic (ingestion, conversion,
   chunking, tagging, vector search, prompt building, chat, sessions), EF Core
   `AppDbContext` + migrations, Serilog sink, background ingestion worker.
+- `Document-Rag.Tests` — xUnit unit tests for pure logic (chunking, prompt building); no DB, Docker or
+  Ollama. Run with `dotnet test src/Backend/Document-Rag.Tests`.
 - PostgreSQL 16 + pgvector (`docker-compose.yml`) — single datastore for relational data
   and vector similarity search. API self-migrates on startup via EF Core migrations.
 - Ollama on the host (`localhost:11434`) via `Microsoft.Extensions.AI` +
@@ -67,6 +69,7 @@ the .NET solution):
   binaries. Keep both scripts in sync if either changes.
 - Backend run: `dotnet run` from `Document-Rag.Api` (not containerized) — ask first (Rule 2).
 - Datastore: `docker-compose.yml` runs Postgres+pgvector only — ask first (Rule 2).
+- Backend tests: `dotnet test src/Backend/Document-Rag.Tests` (after `CleanAndRebuild`).
 - Frontend, from `src/Frontend/document-rag-ui`: `npm run build` (type-check + bundle),
   `npm run lint`, `npm test`. `npm run dev` only with permission (Rule 2).
 - Verification is build/lint/test only — don't spin up Docker or Ollama to test a change.
