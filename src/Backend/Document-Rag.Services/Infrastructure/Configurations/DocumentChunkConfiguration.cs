@@ -15,5 +15,8 @@ public sealed class DocumentChunkConfiguration(string schema) : BaseEntityConfig
             .HasMethod("hnsw")
             .HasOperators("vector_cosine_ops")
             .HasDatabaseName("IX_DocumentChunk_Embedding");
+
+        // The full-text index over HeadingPath + Content is an expression index EF cannot model;
+        // it is added with raw SQL in the migration (expression: FullTextSearch.ChunkSearchSql).
     }
 }

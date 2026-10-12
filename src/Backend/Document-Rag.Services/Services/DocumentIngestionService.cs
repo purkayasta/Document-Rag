@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Pgvector;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Models;
@@ -14,9 +15,10 @@ public sealed class DocumentIngestionService(
     AppDbContext db,
     DocumentConverterService converterService,
     IChunkingService chunkingService,
+    IDocumentEnricher enricher,
+    ChunkEmbeddingTextBuilder embeddingTextBuilder,
     IEmbeddingGenerator<string, Embedding<float>> embeddingGenerator,
     IFileStorageService fileStorage,
-    TagGenerationService tagGenerationService,
     ILogger<DocumentIngestionService> logger)
 {
     private const int EmbeddingBatchSize = 5;
@@ -31,17 +33,14 @@ public sealed class DocumentIngestionService(
 
         var hash = FileHasher.ComputeSha256(new MemoryStream(bytes));
 
-        if (await db.Documents.AnyAsync(d => d.ContentHash == hash, cancellationToken))
-            throw new DuplicateDocumentException("This document is already indexed.");
+        var existing = await db.Documents
+            .Where(d => d.ContentHash == hash || d.FileName == fileName)
+            .Select(d => new ExistingDocument(d.Id, d.FileName, d.ContentHash))
+            .ToListAsync(cancellationToken);
 
-        var existing = await db.Documents.FirstOrDefaultAsync(d => d.FileName == fileName, cancellationToken);
-        if (existing is not null)
-        {
-            logger.LogInformation("Replacing existing document {DocumentId} ({FileName}) with the new upload", existing.Id, fileName);
-            fileStorage.Delete(existing.StoredPath);
-            db.Documents.Remove(existing);
-            await db.SaveChangesAsync(cancellationToken);
-        }
+        var decision = DocumentUploadPolicy.Decide(hash, fileName, existing);
+        if (decision.Action == UploadAction.Duplicate)
+            throw new DuplicateDocumentException("This document is already indexed.");
 
         var storedPath = await fileStorage.SaveAsync(bytes, fileName, hash, cancellationToken);
 
@@ -54,10 +53,38 @@ public sealed class DocumentIngestionService(
             Status = DocumentStatus.Pending
         };
         db.Documents.Add(document);
-        await db.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            fileStorage.Delete(storedPath);
+            throw new DuplicateDocumentException("This document is already indexed.");
+        }
+        catch
+        {
+            fileStorage.Delete(storedPath);
+            throw;
+        }
+
+        if (decision.Action == UploadAction.Replace)
+            await DeleteReplacedDocumentsAsync(decision.ReplacedIds, fileName, cancellationToken);
 
         logger.LogInformation("Accepted {FileName} as document {DocumentId}; queued for processing", fileName, document.Id);
         return document;
+    }
+
+    // Runs only after the new document is saved, so a failed upload never loses the old one.
+    private async Task DeleteReplacedDocumentsAsync(IReadOnlyList<long> ids, string fileName, CancellationToken cancellationToken)
+    {
+        var replaced = await db.Documents.Where(d => ids.Contains(d.Id)).ToListAsync(cancellationToken);
+        logger.LogInformation("Replacing {Count} existing document(s) named {FileName} with the new upload", replaced.Count, fileName);
+
+        db.Documents.RemoveRange(replaced);
+        await db.SaveChangesAsync(cancellationToken);
+        foreach (var old in replaced) fileStorage.Delete(old.StoredPath);
     }
 
     public async Task<bool> ProcessAsync(long documentId, CancellationToken cancellationToken = default)
@@ -89,52 +116,39 @@ public sealed class DocumentIngestionService(
             document.MarkdownContent = markdown;
 
             var chunks = await chunkingService.ChunkAsync(markdown, cancellationToken);
-            logger.LogInformation("Converted {FileName} to {CharCount} chars of markdown; embedding {ChunkCount} chunks",
+            logger.LogInformation("Converted {FileName} to {CharCount} chars of markdown in {ChunkCount} chunks",
                 document.FileName, markdown.Length, chunks.Count);
+
+            var enrichment = await enricher.EnrichAsync(document.FileName, markdown, cancellationToken);
+            document.Summary = enrichment.Summary;
+            document.Facts = enrichment.Facts.Count > 0 ? string.Join('\n', enrichment.Facts) : null;
 
             var allChunks = new List<DocumentChunk>();
             foreach (var batch in chunks.Chunk(EmbeddingBatchSize))
             {
-                var embeddings = await embeddingGenerator.GenerateAsync(batch.ToList(), cancellationToken: cancellationToken);
+                var texts = batch.Select(c => embeddingTextBuilder.Build(document.FileName, document.Summary, c)).ToList();
+                var embeddings = await embeddingGenerator.GenerateAsync(texts, cancellationToken: cancellationToken);
                 for (var i = 0; i < batch.Length; i++)
                 {
                     allChunks.Add(new DocumentChunk
                     {
                         DocumentId = document.Id,
                         ChunkIndex = allChunks.Count,
-                        Content = batch[i],
+                        HeadingPath = batch[i].HeadingPath,
+                        Content = batch[i].Text,
                         Embedding = new Vector(embeddings[i].Vector.ToArray())
                     });
                 }
             }
 
             db.DocumentChunks.AddRange(allChunks);
-            await db.SaveChangesAsync(cancellationToken);
-
-            logger.LogInformation("Indexed {FileName}: {ChunkCount} chunks", document.FileName, allChunks.Count);
-
-            try
-            {
-                var (tags, centroid) = await tagGenerationService.GenerateAsync(markdown, cancellationToken);
-                if (tags.Count > 0)
-                {
-                    document.Tags = tags;
-                    document.TagsEmbedding = centroid;
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Tag generation failed for {FileName}; document indexed without tags.", document.FileName);
-            }
-
             document.Status = DocumentStatus.Completed;
             document.ProcessedAt = DateTime.UtcNow;
             document.Error = null;
             await db.SaveChangesAsync(cancellationToken);
 
-            logger.LogInformation("Completed document {DocumentId} ({FileName}) in {ElapsedMs:0} ms",
-                documentId, document.FileName, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            logger.LogInformation("Completed document {DocumentId} ({FileName}): {ChunkCount} chunks in {ElapsedMs:0} ms",
+                documentId, document.FileName, allChunks.Count, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
             return true;
         }
         catch (Exception ex)

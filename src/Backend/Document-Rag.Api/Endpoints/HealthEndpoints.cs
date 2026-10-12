@@ -13,7 +13,8 @@ public static class HealthEndpoints
             {
                 database = new { ok = report.DatabaseOk, name = report.DatabaseName },
                 embeddingModel = new { ok = report.EmbeddingModelOk, name = report.EmbeddingModel },
-                chatModel = new { ok = report.ChatModelOk, name = report.ChatModel }
+                chatModel = new { ok = report.ChatModelOk, name = report.ChatModel },
+                enrichmentModel = new { ok = report.EnrichmentModelOk, name = report.EnrichmentModel }
             });
         });
     }

@@ -9,8 +9,8 @@ namespace Document_Rag.Services.Services;
 
 public interface IPromptBuilder
 {
-    /// <summary>Filters retrieved chunks by relevance and formats them as context for the current turn; null when none are relevant.</summary>
-    TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks);
+    /// <summary>Formats the retrieved (already relevance-filtered) chunks as context for the current turn; null when there are none.</summary>
+    TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> chunks);
 
     /// <summary>Builds the message list sent to the model: budget-trimmed history followed by the context-grounded question.</summary>
     List<ChatMessage> BuildConversation(IReadOnlyList<Message> priorMessages, TurnContext turnContext, string question);
@@ -31,25 +31,25 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
     public const string NoContextAnswer =
         "I couldn't find relevant information in the uploaded documents to answer that question.";
 
-    private float RelevanceThreshold => ragOptions.Value.RelevanceThreshold;
-
-    public TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> rawChunks)
+    public TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> chunks)
     {
-        var chunks = rawChunks.Where(c => c.Distance <= RelevanceThreshold).ToList();
         if (chunks.Count == 0)
         {
-            logger.LogInformation("No chunks passed the relevance threshold — short-circuiting the agent call");
+            logger.LogInformation("No relevant chunks — short-circuiting the agent call");
             return null;
         }
 
         var sourceNames = chunks.Select(c => c.FileName).Distinct().ToList();
-        logger.LogInformation("{KeptCount} of {TotalCount} chunks passed the relevance threshold, from {Sources}",
-            chunks.Count, rawChunks.Count, sourceNames);
-        var avgDistance = chunks.Average(c => c.Distance);
+        logger.LogInformation("{ChunkCount} chunks from {Sources}", chunks.Count, sourceNames);
+
+        // Distances exist only for chunks the vector search found; keyword-only chunks carry no distance.
+        var distances = chunks.Where(c => c.Distance is not null).Select(c => c.Distance!.Value).ToList();
+        var avgDistance = distances.Count > 0 ? distances.Average() : (double?)null;
         var isMultiSource = sourceNames.Count > 1;
 
         var confidenceFrame = avgDistance switch
         {
+            null => "The following document excerpts match the question's keywords.",
             <= 0.2 => "The following document excerpts directly answer the question.",
             <= 0.35 => "The following document excerpts are relevant to the question.",
             _ => "The following document excerpts may be loosely related. Answer cautiously."
@@ -67,7 +67,8 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         sb.AppendLine();
         foreach (var chunk in chunks)
         {
-            sb.AppendLine($"--- [{chunk.FileName}] ---");
+            var label = string.IsNullOrWhiteSpace(chunk.HeadingPath) ? chunk.FileName : $"{chunk.FileName} > {chunk.HeadingPath}";
+            sb.AppendLine($"--- [{label}] ---");
             sb.AppendLine(chunk.Content);
             sb.AppendLine();
         }
@@ -96,6 +97,7 @@ public sealed record TurnContext(string Text, IReadOnlyList<ChunkSearchResult> C
     public List<CitationInput> ToCitations() =>
         [.. Chunks
             .GroupBy(c => (c.DocumentId, c.FileName))
-            .Select(g => new CitationInput(g.Key.DocumentId, g.Key.FileName, 1 - g.Min(c => c.Distance)))
+            .Select(g => new CitationInput(g.Key.DocumentId, g.Key.FileName,
+                ChunkSelection.ToRelevance(g.Min(c => c.Distance))))
             .OrderByDescending(c => c.Relevance)];
 }

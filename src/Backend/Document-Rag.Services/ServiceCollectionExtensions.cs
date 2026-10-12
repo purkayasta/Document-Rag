@@ -17,32 +17,27 @@ public static class ServiceCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<OllamaOptions>(configuration.GetSection("Ollama"));
+        services.Configure<AiOptions>(configuration.GetSection("Ai"));
         services.Configure<FileStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<RagOptions>(configuration.GetSection("Rag"));
 
         services.AddDbContext<AppDbContext>(opt =>
             opt.UseNpgsql(configuration.GetConnectionString("DefaultConnection"), AppDbContext.ConfigureProvider));
 
-        var ollamaOptions = configuration.GetSection("Ollama").Get<OllamaOptions>()!;
+        var aiOptions = configuration.GetSection("Ai").Get<AiOptions>() ?? new AiOptions();
+        var ragOptions = configuration.GetSection("Rag").Get<RagOptions>() ?? new RagOptions();
 
         services.AddHttpClient();
 
-        var chatClient = new OllamaChatClient(ollamaOptions.BaseUrl, modelId: ollamaOptions.ChatModel);
+        AddAiProvider(services, aiOptions);
 
-        services.AddChatClient(chatClient);
+        services.AddChatClient(sp => sp.GetRequiredService<IAiProvider>().CreateChatClient(aiOptions.ChatModel));
+        services.AddKeyedSingleton<IChatClient>(AiClientKeys.Enrichment, (sp, _) =>
+            sp.GetRequiredService<IAiProvider>().CreateChatClient(aiOptions.EffectiveEnrichmentModel));
+        services.AddEmbeddingGenerator(sp => sp.GetRequiredService<IAiProvider>().CreateEmbeddingGenerator(aiOptions.EmbeddingModel));
 
-        services.AddEmbeddingGenerator(
-            new OllamaEmbeddingGenerator(ollamaOptions.BaseUrl, modelId: ollamaOptions.EmbeddingModel));
-
-        var ragOptions = configuration.GetSection("Rag").Get<RagOptions>()!;
-
-        services.AddSingleton<AIAgent>(_ => chatClient.AsBuilder()
-            .ConfigureOptions(options =>
-            {
-                options.MaxOutputTokens ??= ragOptions.ReservedAnswerTokens;
-                (options.AdditionalProperties ??= new())["num_ctx"] = ollamaOptions.NumCtx;
-            })
+        services.AddSingleton<AIAgent>(sp => sp.GetRequiredService<IChatClient>().AsBuilder()
+            .ConfigureOptions(options => options.MaxOutputTokens ??= ragOptions.ReservedAnswerTokens)
             .Build()
             .AsAIAgent(instructions: PromptBuilder.StaticInstructions));
 
@@ -54,13 +49,21 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IFileStorageService, FileStorageService>();
         services.AddScoped<DocumentIngestionService>();
         services.AddScoped<IDocumentService, DocumentService>();
-        services.AddScoped<TagGenerationService>();
+        services.AddScoped<IDocumentEnricher, DocumentEnricher>();
+        services.AddSingleton<ChunkEmbeddingTextBuilder>();
 
         services.AddSingleton<IDocumentQueue, DocumentQueue>();
         services.AddSingleton<IngestionMetrics>();
         services.AddHostedService<DocumentProcessingWorker>();
 
+        services.AddScoped<IQueryEmbedder, QueryEmbedder>();
         services.AddScoped<IVectorSearchService, VectorSearchService>();
+        services.AddScoped<IKeywordSearchService, KeywordSearchService>();
+        services.AddSingleton<ReciprocalRankFusion>();
+        services.AddScoped<IRetrievalService, RetrievalService>();
+        services.AddScoped<IScanQuestionClassifier, ScanQuestionClassifier>();
+        services.AddScoped<IScanVerifier, ScanVerifier>();
+        services.AddScoped<IDocumentScanService, DocumentScanService>();
         services.AddScoped<ISessionService, SessionService>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<IHealthService, HealthService>();
@@ -74,5 +77,19 @@ public static class ServiceCollectionExtensions
         });
 
         return services;
+    }
+
+    // The only place a provider name is mapped to its adapter; supporting another provider means one new case here.
+    private static void AddAiProvider(IServiceCollection services, AiOptions ai)
+    {
+        switch (ai.Provider.ToLowerInvariant())
+        {
+            case "ollama":
+                services.AddSingleton<IAiProvider, OllamaAiProvider>();
+                break;
+            default:
+                throw new InvalidOperationException(
+                    $"Unknown AI provider '{ai.Provider}' in configuration key 'Ai:Provider'. Supported providers: ollama.");
+        }
     }
 }

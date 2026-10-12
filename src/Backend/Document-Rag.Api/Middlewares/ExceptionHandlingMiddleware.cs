@@ -17,7 +17,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
             {
                 DuplicateDocumentException => (StatusCodes.Status409Conflict, ex.Message),
                 DocumentConversionException => (StatusCodes.Status422UnprocessableEntity, ex.Message),
-                HttpRequestException => (StatusCodes.Status503ServiceUnavailable, "AI service (Ollama) is unavailable."),
+                HttpRequestException => (StatusCodes.Status503ServiceUnavailable, "AI service is unavailable."),
                 _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.")
             };
 

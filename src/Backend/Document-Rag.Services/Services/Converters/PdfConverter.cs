@@ -1,4 +1,3 @@
-using System.Text;
 using UglyToad.PdfPig;
 
 namespace Document_Rag.Services.Services.Converters;
@@ -9,20 +8,20 @@ public sealed class PdfConverter : IDocumentConverter
 
     public Task<string> ConvertToMarkdownAsync(Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
-        var sb = new StringBuilder();
-        sb.Append("# ").AppendLine(fileName).AppendLine();
-
         using var document = PdfDocument.Open(fileStream);
-        var first = true;
-        foreach (var page in document.GetPages())
-        {
-            if (!first) sb.AppendLine().AppendLine("---").AppendLine();
-            first = false;
 
-            var text = string.Join(' ', page.GetWords().Select(w => w.Text));
-            sb.AppendLine(text);
-        }
+        var pages = document.GetPages()
+            .Select(page => new PdfPageWords(page.Width, [.. page.GetWords()
+                .Where(w => w.Letters.Count > 0)
+                .Select(w => new PdfWord(
+                    w.Text,
+                    w.BoundingBox.Left,
+                    w.BoundingBox.Right,
+                    w.BoundingBox.Bottom,
+                    w.BoundingBox.Top,
+                    w.Letters.Max(l => l.PointSize)))]))
+            .ToList();
 
-        return Task.FromResult(sb.ToString());
+        return Task.FromResult(PdfLayout.ToMarkdown(pages));
     }
 }

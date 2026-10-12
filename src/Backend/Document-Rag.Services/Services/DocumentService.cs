@@ -9,7 +9,6 @@ public sealed record DocumentSummary(
     long Id,
     string FileName,
     int ChunkCount,
-    List<string> Tags,
     DateTime CreatedAt,
     string Status,
     string? Error);
@@ -18,7 +17,6 @@ public sealed record DocumentDetail(
     long Id,
     string FileName,
     int ChunkCount,
-    List<string> Tags,
     DateTime CreatedAt,
     string Status,
     string? Error,
@@ -50,11 +48,11 @@ public sealed class DocumentService(AppDbContext db, IFileStorageService fileSto
         var rows = await query
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(d => new { d.Id, d.FileName, ChunkCount = d.Chunks.Count(), d.Tags, d.CreatedAt, d.Status, d.Error })
+            .Select(d => new { d.Id, d.FileName, ChunkCount = d.Chunks.Count(), d.CreatedAt, d.Status, d.Error })
             .ToListAsync(cancellationToken);
 
         var items = rows
-            .Select(r => new DocumentSummary(r.Id, r.FileName, r.ChunkCount, r.Tags, r.CreatedAt, r.Status.ToString(), r.Error))
+            .Select(r => new DocumentSummary(r.Id, r.FileName, r.ChunkCount, r.CreatedAt, r.Status.ToString(), r.Error))
             .ToList();
 
         return new PagedResult<DocumentSummary>(items, page, pageSize, totalCount);
@@ -64,12 +62,12 @@ public sealed class DocumentService(AppDbContext db, IFileStorageService fileSto
     {
         var doc = await db.Documents
             .Where(d => d.Id == id)
-            .Select(d => new { d.Id, d.FileName, ChunkCount = d.Chunks.Count(), d.Tags, d.CreatedAt, d.Status, d.Error, d.ProcessedAt })
+            .Select(d => new { d.Id, d.FileName, ChunkCount = d.Chunks.Count(), d.CreatedAt, d.Status, d.Error, d.ProcessedAt })
             .FirstOrDefaultAsync(cancellationToken);
 
         return doc is null
             ? null
-            : new DocumentDetail(doc.Id, doc.FileName, doc.ChunkCount, doc.Tags, doc.CreatedAt, doc.Status.ToString(), doc.Error, doc.ProcessedAt);
+            : new DocumentDetail(doc.Id, doc.FileName, doc.ChunkCount, doc.CreatedAt, doc.Status.ToString(), doc.Error, doc.ProcessedAt);
     }
 
     public async Task<bool> DeleteDocumentAsync(long id, CancellationToken cancellationToken = default)

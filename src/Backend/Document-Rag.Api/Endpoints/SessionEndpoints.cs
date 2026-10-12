@@ -77,6 +77,9 @@ public static class SessionEndpoints
             ILogger<Program> logger,
             CancellationToken cancellationToken) =>
         {
+            if (!TryParseMode(request.Mode, out var mode))
+                return Results.BadRequest("Mode must be 'search' or 'scan'.");
+
             if (!await sessions.SessionExistsAsync(sessionId, cancellationToken)) return Results.NotFound();
 
             response.Headers.ContentType = "text/event-stream";
@@ -85,10 +88,13 @@ public static class SessionEndpoints
 
             try
             {
-                await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, cancellationToken))
+                await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, mode, cancellationToken))
                 {
                     switch (evt)
                     {
+                        case ChatProgress progress:
+                            await WriteEvent(response, new { type = "progress", @checked = progress.Checked, total = progress.Total }, cancellationToken);
+                            break;
                         case ChatToken token:
                             await WriteEvent(response, new { type = "token", content = token.Content }, cancellationToken);
                             break;
@@ -127,6 +133,17 @@ public static class SessionEndpoints
 
             return Results.Empty;
         });
+    }
+
+    private static bool TryParseMode(string? value, out ChatMode mode)
+    {
+        mode = ChatMode.Search;
+        switch (value?.ToLowerInvariant())
+        {
+            case null or "search": return true;
+            case "scan": mode = ChatMode.Scan; return true;
+            default: return false;
+        }
     }
 
     private static async Task WriteEvent(HttpResponse response, object payload, CancellationToken cancellationToken)

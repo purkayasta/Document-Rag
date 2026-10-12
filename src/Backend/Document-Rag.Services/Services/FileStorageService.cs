@@ -24,7 +24,7 @@ public sealed class FileStorageService(IOptions<FileStorageOptions> options, ILo
     {
         Directory.CreateDirectory(uploadPath);
         var safeName = Sanitize(Path.GetFileName(fileName));
-        var storedPath = Path.Combine(uploadPath, $"{hash}_{safeName}");
+        var storedPath = Path.Combine(uploadPath, $"{hash}_{Guid.NewGuid():N}_{safeName}");
 
         await File.WriteAllBytesAsync(storedPath, content, cancellationToken);
         logger.LogInformation("Saved file {StoredPath}", storedPath);

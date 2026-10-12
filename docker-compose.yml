@@ -5,6 +5,10 @@
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    # HNSW scans return at most hnsw.ef_search rows (default 40), which would cap the TopK*5 hybrid
+    # candidates and scan mode's 2000-hit ceiling. Iterative scan (pgvector >= 0.8) keeps scanning until
+    # the LIMIT is met. Re-pull the image (`docker compose pull`) if it was fetched before 0.8.
+    command: ["postgres", "-c", "hnsw.ef_search=200", "-c", "hnsw.iterative_scan=relaxed_order"]
     environment:
       POSTGRES_DB: document_rag
       POSTGRES_USER: postgres

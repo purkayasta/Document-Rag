@@ -14,8 +14,8 @@ using Pgvector;
 namespace Document_Rag.Services.Infrastructure.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20260727103421_AddMessageCitations")]
-    partial class AddMessageCitations
+    [Migration("20261012182856_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -50,6 +50,9 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.Property<string>("Error")
                         .HasColumnType("text");
 
+                    b.Property<string>("Facts")
+                        .HasColumnType("text");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -72,11 +75,8 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
-                    b.PrimitiveCollection<string>("Tags")
-                        .HasColumnType("jsonb");
-
-                    b.Property<Vector>("TagsEmbedding")
-                        .HasColumnType("vector(768)");
+                    b.Property<string>("Summary")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -88,12 +88,6 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.HasIndex("ContentHash")
                         .IsUnique()
                         .HasDatabaseName("UX_Document_ContentHash");
-
-                    b.HasIndex("TagsEmbedding")
-                        .HasDatabaseName("IX_Document_TagsEmbedding");
-
-                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("TagsEmbedding"), "hnsw");
-                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("TagsEmbedding"), new[] { "vector_cosine_ops" });
 
                     b.ToTable("Document", "rag");
                 });
@@ -124,6 +118,9 @@ namespace Document_Rag.Services.Infrastructure.Migrations
                     b.Property<Vector>("Embedding")
                         .IsRequired()
                         .HasColumnType("vector(768)");
+
+                    b.Property<string>("HeadingPath")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -168,6 +165,9 @@ namespace Document_Rag.Services.Infrastructure.Migrations
 
                     b.Property<MessageRole>("Role")
                         .HasColumnType("rag.message_role");
+
+                    b.Property<int?>("SearchTokens")
+                        .HasColumnType("integer");
 
                     b.Property<long>("SessionId")
                         .HasColumnType("bigint");

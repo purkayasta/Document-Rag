@@ -1,11 +1,11 @@
 @Document_Rag.Api_HostAddress = http://localhost:5240
 
-### Health — DB + Ollama connectivity check
+### Health — database + AI model availability: { database, embeddingModel, chatModel, enrichmentModel }, each { ok, name }
 GET {{Document_Rag.Api_HostAddress}}/health
 Accept: application/json
 
-### Upload a document (multipart) — 201 { id, fileName, status: "Pending" }; 400 on bad type/size (>15 MB); 409 on duplicate content.
-### Indexing (convert/chunk/embed/tag) runs in the background — poll GET /documents/{id} for Pending → Processing → Completed/Failed.
+### Upload a document (multipart) — 201 { id, fileName, status: "Pending" }; 400 on bad type/size (>15 MB); 409 on duplicate content (already indexed). A different file with the same name replaces the old document once the new one is saved.
+### Indexing (convert/chunk/enrich/embed) runs in the background — poll GET /documents/{id} for Pending → Processing → Completed/Failed.
 POST {{Document_Rag.Api_HostAddress}}/documents
 Content-Type: multipart/form-data; boundary=----DocBoundary
 
@@ -44,11 +44,23 @@ POST {{Document_Rag.Api_HostAddress}}/sessions
 Accept: application/json
 
 ### Ask a question — streams the answer back as SSE (data: {"type":"token",...} / {"type":"done",...} / {"type":"error","message":...}); the turn is saved only if it succeeds
+### "mode" is optional: "search" (default) answers from the best-matching excerpts; any other value than "search"/"scan" is a 400.
 POST {{Document_Rag.Api_HostAddress}}/sessions/1/messages
 Content-Type: application/json
 
 {
-  "content": "What does the report say about Q3 revenue?"
+  "content": "What does the report say about Q3 revenue?",
+  "mode": "search"
+}
+
+### Scan mode — for "how many / list all" questions across every document. Streams {"type":"progress","checked":12,"total":30} while verifying,
+### then the code-built result as a "token" event and a "done" event with citations. Cancel by aborting the request.
+POST {{Document_Rag.Api_HostAddress}}/sessions/1/messages
+Content-Type: application/json
+
+{
+  "content": "How many candidates know Java?",
+  "mode": "scan"
 }
 
 ### Load a conversation's messages

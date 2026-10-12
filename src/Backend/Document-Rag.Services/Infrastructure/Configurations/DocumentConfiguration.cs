@@ -13,15 +13,11 @@ public sealed class DocumentConfiguration(string schema) : BaseEntityConfigurati
         builder.Property(d => d.FileName).HasMaxLength(500);
         builder.Property(d => d.StoredPath).HasMaxLength(1000);
         builder.Property(d => d.ContentHash).HasMaxLength(64);
-        builder.Property(d => d.Tags).HasColumnType("jsonb").IsRequired(false);
-        builder.Property(d => d.TagsEmbedding).HasColumnType("vector(768)");
         builder.Property(d => d.Status).HasConversion<string>().HasMaxLength(20);
 
         builder.HasIndex(d => d.ContentHash).IsUnique().HasDatabaseName("UX_Document_ContentHash");
-        builder.HasIndex(d => d.TagsEmbedding)
-            .HasMethod("hnsw")
-            .HasOperators("vector_cosine_ops")
-            .HasDatabaseName("IX_Document_TagsEmbedding");
+        // The full-text index over FileName + Summary + Facts is an expression index EF cannot model;
+        // it is added with raw SQL in the migration (expression: FullTextSearch.DocumentSearchSql).
 
         builder.HasMany(d => d.Chunks)
             .WithOne(c => c.Document)
