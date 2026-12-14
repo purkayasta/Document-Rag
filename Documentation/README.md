@@ -1,0 +1,21 @@
+# Document-Rag — Documentation Index
+
+Architecture analysis of the current codebase (backend: `src/Backend`, frontend:
+`src/Frontend/document-rag-ui`). Each file below covers one slice of the system: what
+exists, why it was built that way, and the trade-offs of the choice made.
+
+| File | Covers |
+|---|---|
+| [01-system-overview.md](01-system-overview.md) | Full-stack + backend architecture, project layout, request lifecycle |
+| [02-domain-model.md](02-domain-model.md) | Entities, relationships, ER diagram, schema |
+| [03-api-reference.md](03-api-reference.md) | Every HTTP endpoint, verbs, request/response shapes |
+| [04-ingestion-pipeline.md](04-ingestion-pipeline.md) | Upload → convert → chunk → embed → tag pipeline |
+| [05-rag-query-pipeline.md](05-rag-query-pipeline.md) | Retrieval + LLM answer pipeline, chunking/embedding mechanics |
+| [06-persistence-and-infra.md](06-persistence-and-infra.md) | Postgres/pgvector schema, migrations, docker-compose, logging, caching |
+| [07-design-decisions.md](07-design-decisions.md) | Key design choices, alternatives considered, pros/cons |
+| [08-frontend.md](08-frontend.md) | React/Vite UI: stack, in-house router, routes, SSE streaming, Markdown rendering, upload UX, theming, scripts |
+| [PROJECT-MEMORY.md](PROJECT-MEMORY.md) | Working notes and conventions not obvious from the code alone |
+
+For a single-page visual guide (overview + tabbed detail, mermaid diagrams), open
+[index.html](index.html) in a browser.
+
