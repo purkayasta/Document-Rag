@@ -5,11 +5,19 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Agents.AI;
-using Document_Rag.Services.BackgroundServices;
+using Document_Rag.Services.Ai;
+using Document_Rag.Services.Chat;
+using Document_Rag.Services.Documents;
+using Document_Rag.Services.Health;
 using Document_Rag.Services.Infrastructure;
+using Document_Rag.Services.Ingestion;
+using Document_Rag.Services.Ingestion.Chunking;
+using Document_Rag.Services.Ingestion.Converters;
+using Document_Rag.Services.Ingestion.Enrichment;
 using Document_Rag.Services.Options;
-using Document_Rag.Services.Services;
-using Document_Rag.Services.Services.Converters;
+using Document_Rag.Services.Retrieval;
+using Document_Rag.Services.Scan;
+using Document_Rag.Services.Sessions;
 
 public static class ServiceCollectionExtensions
 {

@@ -1,9 +1,13 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Document_Rag.Services.Models;
+using Document_Rag.Services.Chat;
+using Document_Rag.Services.Infrastructure.Entities;
+using Document_Rag.Services.Models.Chat;
+using Document_Rag.Services.Models.Ingestion;
+using Document_Rag.Services.Models.Retrieval;
 using Document_Rag.Services.Options;
-using Document_Rag.Services.Services;
+using Document_Rag.Services.Retrieval;
 
 namespace Document_Rag.Tests;
 

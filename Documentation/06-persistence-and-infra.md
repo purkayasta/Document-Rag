@@ -3,7 +3,8 @@
 ## Database
 
 Single PostgreSQL instance, schema `rag`, with the `pgvector` extension for similarity
-search. See [02-domain-model.md](02-domain-model.md) for the entity/table layout.
+search and built-in full-text search for keyword retrieval. See
+[02-domain-model.md](02-domain-model.md) for the entity/table layout.
 
 `AppDbContext` also registers a **native Postgres enum** `rag.message_role` (`user`,
 `assistant`; mapped for Npgsql in `AppDbContext.ConfigureProvider`, alongside
@@ -15,18 +16,22 @@ invalid values impossible at the database layer, not just the application layer.
 The project uses standard **EF Core Migrations**
 (`Document-Rag.Services/Infrastructure/Migrations/`):
 
-- `InitialCreate` — schema `rag`, the `message_role` enum, all 4 tables, all indexes
-  (including both HNSW vector indexes) and foreign keys.
-- `AddMessageTokenCounts` — adds nullable `PromptTokens`/`CompletionTokens` to `Message`.
-- `AddMessageCitations` — adds the `MessageCitation` table (`MessageId` FK cascade,
-  `DocumentId` FK `SetNull`, `FileName`, `Relevance`).
-- `AddMessageSearchTokens` — adds nullable `SearchTokens` to `Message`.
+- A single `InitialCreate` migration creates schema `rag`, the `message_role` enum, all 5
+  tables (`Document`, `DocumentChunk`, `Session`, `Message`, `MessageCitation`), the HNSW
+  vector index, the unique `ContentHash` index and all foreign keys. The two GIN full-text
+  indexes are added with raw SQL in the same migration, built from the expressions in
+  `FullTextSearch`.
 
 Migrations run automatically at API startup (`DatabaseConfiguration.MigrateDatabaseAsync`,
 gated by `appsettings.json`'s `MigrateDbOnStart: true`). An `AppDbContextFactory`
 (`IDesignTimeDbContextFactory<AppDbContext>`) lets `dotnet ef` commands construct the
 context without full DI (connection string taken from the first CLI argument), for
 generating new migrations locally.
+
+Schema changes are made by regenerating the single migration, not by stacking new ones:
+there is no data migration, so after a schema change the local database is dropped and
+recreated and documents are re-uploaded. A database created by an older migration set will
+not upgrade in place — drop it (`docker compose down -v`) and let the API recreate it.
 
 This replaced an earlier hand-rolled console app (`Document-Rag.Migrator`) that ran raw
 `.sql` scripts in numbered folders. See
@@ -38,16 +43,38 @@ This replaced an earlier hand-rolled console app (`Document-Rag.Migrator`) that 
 services:
   postgres:
     image: pgvector/pgvector:pg16
+    command: postgres -c hnsw.ef_search=200 -c hnsw.iterative_scan=relaxed_order
     environment: {POSTGRES_DB: document_rag, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres}
     ports: ["5432:5432"]
     volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck: pg_isready -U postgres  (interval 10s, retries 10, start_period 10s)
 ```
 
-Only Postgres is containerized. Ollama runs natively on the host at
-`http://localhost:11434` (not containerized — avoids GPU passthrough complexity in
-Docker for a local dev setup). There is no API container and no reverse proxy — this
-compose file is dev-only infra, not a production deployment definition.
+Only Postgres is containerized. The two `hnsw.*` settings matter: an HNSW scan otherwise
+returns at most 40 rows (`hnsw.ef_search` default), which would silently cap the `TopK × 5`
+hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so
+re-pull the image (`docker compose pull`) if it was fetched earlier.
+
+Ollama runs natively on the host at `http://localhost:11434` (not containerized — avoids
+GPU passthrough complexity in Docker for a local dev setup). The compose file runs no API
+container and no reverse proxy — it is dev-only infra, not a production deployment
+definition. The API runs via `dotnet run`, the frontend via `npm run dev`.
+
+`src/Backend/Document-Rag.Api/Dockerfile` can build an API image (multi-stage,
+`mcr.microsoft.com/dotnet/sdk:11.0-alpine` → `aspnet:11.0-alpine`) from the `src/Backend`
+directory; it copies `Directory.Packages.props` before restoring, as Central Package
+Management requires. Compose does not use it. `src/Backend/.dockerignore` keeps `bin/`,
+`obj/`, `uploads/`, `logs/` and `artifacts/` out of the build context.
+
+## Model provider HTTP client
+
+`OllamaAiProvider` builds its OllamaSharp clients on an `IHttpClientFactory` client with an
+**infinite** `HttpClient` timeout, because OllamaSharp's own default (100 s) can cut off long
+local generations. Calls that no user can cancel set their own limit through a linked
+cancellation token instead: model listing 10 s, title generation 60 s, embedding 2 min per
+ingestion batch, enrichment 5 min per call, scan verification 90 s per document. Chat answers
+are bounded by the user cancelling the request. The chat, enrichment and embedding clients
+are DI singletons, created once.
 
 ## Logging
 
@@ -67,8 +94,9 @@ compose file is dev-only infra, not a production deployment definition.
   `System.Net.Http.HttpClient` overridden to `Warning` to keep the stream readable.
 - What gets logged: request method/path/status/duration (`RequestLoggingMiddleware`),
   4xx rejections as warnings and 5xx as errors (`ExceptionHandlingMiddleware`), chat
-  stages (history size, chunks kept, first-token latency, token usage, total time), SSE
-  client disconnects and stream failures, ingestion stages and timing, and degraded
+  stages (history size, chunks kept, first-token latency, token usage, total time), retrieval
+  counts (vector, keyword, fused, kept), scan matches, SSE client disconnects and stream
+  failures, ingestion stages and timing, enrichment/verifier/title timeouts, and degraded
   health checks.
 - Exposed via `GET /logs/stream` (SSE, replay-then-live) and `GET /logs?since=` (cursor
   polling) — see [03-api-reference.md](03-api-reference.md).

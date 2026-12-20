@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using Document_Rag.Services.Models;
+using Document_Rag.Services.Infrastructure.Entities;
+using Document_Rag.Services.Options;
 
 namespace Document_Rag.Services.Infrastructure.Configurations;
 
@@ -10,7 +11,7 @@ public sealed class DocumentChunkConfiguration(string schema) : BaseEntityConfig
 
     protected override void ConfigureEntity(EntityTypeBuilder<DocumentChunk> builder)
     {
-        builder.Property(c => c.Embedding).HasColumnType("vector(768)");
+        builder.Property(c => c.Embedding).HasColumnType($"vector({AiOptions.EmbeddingDimensions})");
         builder.HasIndex(c => c.Embedding)
             .HasMethod("hnsw")
             .HasOperators("vector_cosine_ops")

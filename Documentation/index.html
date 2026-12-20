@@ -387,7 +387,7 @@
         <div class="stat"><div class="n">3</div><div class="l">.NET projects (API, Services, Tests)</div></div>
         <div class="stat"><div class="n">17</div><div class="l">HTTP endpoints</div></div>
         <div class="stat"><div class="n">5</div><div class="l">domain entities</div></div>
-        <div class="stat"><div class="n">768</div><div class="l">embedding dimensions</div></div>
+        <div class="stat"><div class="n">1536</div><div class="l">embedding dimensions</div></div>
         <div class="stat"><div class="n">5</div><div class="l">frontend pages</div></div>
       </div>
 
@@ -396,8 +396,8 @@
         <span class="chip">ASP.NET Core Minimal APIs</span>
         <span class="chip">EF Core + Npgsql</span>
         <span class="chip">PostgreSQL 16 + pgvector</span>
-        <span class="chip">Ollama · nomic-embed-text</span>
-        <span class="chip">Ollama · phi4-mini</span>
+        <span class="chip">Ollama · qwen3-embedding:4b</span>
+        <span class="chip">Ollama · qwen3.5:9b-mlx</span>
         <span class="chip">Hybrid vector + keyword search</span>
         <span class="chip">Scan mode</span>
         <span class="chip">xUnit + node --test</span>
@@ -482,11 +482,11 @@ flowchart LR
         Dto[Dtos/*]
     end
     subgraph SVC["Document-Rag.Services  (class library)"]
-        Models["Models/*<br/>entities"]
-        Infra["Infrastructure/*<br/>AppDbContext, EF configs, migrations"]
-        Services["Services/*<br/>ingestion, chunking, enrichment, retrieval, scan, chat, session"]
-        Ai["Services/Ai/*<br/>IAiProvider + OllamaAiProvider"]
-        BG["BackgroundServices/*<br/>DocumentProcessingWorker"]
+        Models["Models/*<br/>data-only records"]
+        Infra["Infrastructure/*<br/>entities, AppDbContext, EF configs, migrations"]
+        Features["Chat, Sessions, Documents,<br/>Retrieval, Scan, Health"]
+        Ai["Ai/*<br/>IAiProvider + OllamaAiProvider"]
+        Ing["Ingestion/*<br/>worker, converters, chunking, enrichment"]
         Log["Logging/*<br/>Serilog broadcast sink"]
         Opt["Options/*<br/>strongly-typed config"]
     end
@@ -529,7 +529,7 @@ flowchart TD
         <thead><tr><th>Dependency</th><th>Role</th><th>Where it runs</th></tr></thead>
         <tbody>
           <tr><td>PostgreSQL 16 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
-          <tr><td>Model provider (Ollama today)</td><td>Embeddings (<code>nomic-embed-text</code>, 768-dim), chat (<code>phi4-mini</code>) and enrichment (summaries/facts; the chat model unless <code>Ai:EnrichmentModel</code> is set). Context window <code>Ai:ContextWindowTokens</code> (8192) applied to every client</td><td>Host machine, <code>localhost:11434</code></td></tr>
+          <tr><td>Model provider (Ollama today)</td><td>Embeddings (<code>qwen3-embedding:4b</code>, 1536-dim), chat (<code>qwen3.5:9b-mlx</code>) and enrichment (summaries/facts; the chat model unless <code>Ai:EnrichmentModel</code> is set). Context window <code>Ai:ContextWindowTokens</code> (8192) applied to every client; thinking is switched off for chat calls</td><td>Host machine, <code>localhost:11434</code></td></tr>
           <tr><td>Local disk</td><td>Uploaded file storage (<code>FileStorage:UploadPath</code>)</td><td>API host filesystem</td></tr>
           <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server (or a static build), <code>localhost:5173</code></td></tr>
         </tbody>
@@ -569,7 +569,7 @@ erDiagram
         int ChunkIndex
         string HeadingPath "nullable"
         string Content
-        vector768 Embedding "NOT NULL"
+        vector1536 Embedding "NOT NULL"
     }
     Session {
         long Id PK
@@ -596,7 +596,7 @@ erDiagram
       <h2>Entities</h2>
       <ul>
         <li><strong>Document</strong> — <code>FileName</code>, <code>StoredPath</code>, <code>ContentHash</code> (SHA-256, unique — dedup key), <code>MarkdownContent</code>, <code>Summary</code> (2–3 sentences, nullable) and <code>Facts</code> (up to 20 short statements, one per line, nullable) — both written by document enrichment and empty when enrichment failed — <code>Status</code> (stored as a string), <code>Error</code>, <code>ProcessedAt</code>.</li>
-        <li><strong>DocumentChunk</strong> — <code>DocumentId</code> FK, <code>ChunkIndex</code>, <code>HeadingPath</code> (the section the chunk sits under, e.g. <code>Experience &gt; Acme</code>; null when the document has no headings or fits in one chunk), <code>Content</code> (the raw chunk text — the embedded text additionally carries file name, summary and heading path), <code>Embedding</code> (<code>vector(768)</code>, non-null — every chunk always has an embedding by the time it's persisted).</li>
+        <li><strong>DocumentChunk</strong> — <code>DocumentId</code> FK, <code>ChunkIndex</code>, <code>HeadingPath</code> (the section the chunk sits under, e.g. <code>Experience &gt; Acme</code>; null when the document has no headings or fits in one chunk), <code>Content</code> (the raw chunk text — the embedded text additionally carries file name, summary and heading path), <code>Embedding</code> (<code>vector(1536)</code>, non-null — every chunk always has an embedding by the time it's persisted).</li>
         <li><strong>DocumentStatus</strong> enum — <code>Pending → Processing → Completed / Failed</code>.</li>
         <li><strong>Session</strong> — <code>Title</code> (default <code>"New Conversation"</code>, also a DB default). Replaced by an LLM-generated title via <code>SessionService.GenerateTitleAsync</code> (<code>POST /sessions/{id}/title</code>) once the session has at least 4 messages and still carries the default title.</li>
         <li><strong>Message</strong> — <code>SessionId</code> FK, <code>Role</code>, <code>Content</code>, <code>PromptTokens</code>, <code>CompletionTokens</code>, <code>SearchTokens</code> (embedding-call usage), <code>Citations</code> (one <code>MessageCitation</code> per source document surfaced in the answer).</li>
@@ -679,7 +679,7 @@ erDiagram
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-get">GET</td><td><code>/health</code></td><td>DB connectivity (<code>CanConnectAsync</code>) + model availability, asked of <code>IAiProvider</code> (for Ollama, <code>GET /api/tags</code>), for the embedding, chat and enrichment models. Logs a warning when any check is degraded.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/health</code></td><td>DB connectivity (<code>CanConnectAsync</code>) + model availability, asked of <code>IAiProvider</code> (for Ollama, <code>GET /api/tags</code> via OllamaSharp's <code>ListLocalModelsAsync</code>, capped at 10 s), for the embedding, chat and enrichment models. An unreachable or unresponsive model provider is reported as unavailable models (still 200), not as an error. Logs a warning when any check is degraded.</td></tr>
         </tbody>
       </table></div>
       <p>Response shape: <code>{ database:{ok,name}, embeddingModel:{ok,name}, chatModel:{ok,name}, enrichmentModel:{ok,name} }</code> — consumed directly by the frontend's Health page (one card per check).</p>
@@ -764,7 +764,7 @@ flowchart TD
       <p><code>POST /documents/{id}/retry</code> re-triggers processing for a <code>Failed</code> document: resets <code>Status</code> to <code>Pending</code>, clears <code>Error</code>, and the endpoint re-enqueues it onto the same queue the initial upload uses. <strong>404</strong> if the document doesn't exist or isn't currently <code>Failed</code>. Because stale chunks are cleared first, a retry cleanly redoes the whole pipeline instead of appending to leftover state. There is no re-index endpoint: to rebuild a document under new settings, delete it and upload it again.</p>
 
       <h2>Crash recovery &amp; metrics</h2>
-      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>. Every step takes a <code>CancellationToken</code>, propagated from the originating HTTP request (accept) or the worker's own stopping token (processing).</p>
+      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. A <em>graceful</em> shutdown (Ctrl+C) in the middle of a document currently records it as <code>Failed</code>, so it has to be retried by hand. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>. Every step takes a <code>CancellationToken</code>, propagated from the originating HTTP request (accept) or the worker's own stopping token (processing).</p>
       <div class="callout warn"><strong>Limits:</strong> scanned PDFs and images are unsupported (no OCR); PDF layout detection is heuristic (one gutter, no complex tables); the enrichment model must return valid JSON to contribute anything.</div>
     </section>
 
@@ -897,13 +897,13 @@ flowchart TD
           <tr><td><code>Rag:ReservedAnswerTokens</code></td><td class="mono">1024</td><td>Default <code>MaxOutputTokens</code> on the agent's chat client</td></tr>
           <tr><td><code>Ai:Provider</code></td><td class="mono">ollama</td><td>Selects the <code>IAiProvider</code> adapter; unknown value fails at startup</td></tr>
           <tr><td><code>Ai:BaseUrl</code></td><td class="mono">http://localhost:11434</td><td>Provider endpoint</td></tr>
-          <tr><td><code>Ai:ChatModel</code> / <code>EmbeddingModel</code></td><td class="mono">phi4-mini / nomic-embed-text</td><td>Chat and embedding models (the embedding model fixes the 768-dim columns)</td></tr>
+          <tr><td><code>Ai:ChatModel</code> / <code>EmbeddingModel</code></td><td class="mono">qwen3.5:9b-mlx / qwen3-embedding:4b</td><td>Chat and embedding models (the embedding model fixes the 1536-dim columns)</td></tr>
           <tr><td><code>Ai:EnrichmentModel</code></td><td class="mono">(empty)</td><td>Model for summaries and facts; the chat model when empty</td></tr>
           <tr><td><code>Ai:ContextWindowTokens</code></td><td class="mono">8192</td><td>Context window applied to chat, enrichment and embedding clients</td></tr>
-          <tr><td><code>Ai:EmbeddingDocumentPrefix</code> / <code>EmbeddingQueryPrefix</code></td><td class="mono">search_document: / search_query: </td><td>Task prefixes for the nomic model; leave empty for a model that uses none</td></tr>
+          <tr><td><code>Ai:EmbeddingDocumentPrefix</code> / <code>EmbeddingQueryPrefix</code></td><td class="mono">empty / Instruct: … Query:</td><td>Task prefixes for the Qwen3 embedding model, which instructs queries only; leave empty for a model that uses none</td></tr>
         </tbody>
       </table></div>
-      <p>Hard-coded constants, not settings: RRF constant 60, candidates per search <code>TopK × 5</code>, enrichment window 8000 chars × 10, facts cap 20, scan hit ceiling 2000, verifier timeout 90 s.</p>
+      <p>Hard-coded constants, not settings: RRF constant 60, candidates per search <code>TopK × 5</code>, enrichment window 8000 chars × 10, facts cap 20, scan hit ceiling 2000. Time limits: scan verifier 90 s per document, enrichment 5 min per call, embedding 2 min per ingestion batch, title generation 60 s, model listing (health) 10 s; chat answers and the scan classifier are bounded only by the user cancelling.</p>
     </section>
 
     <!-- ============ 06 PERSISTENCE & INFRA ============ -->
@@ -930,7 +930,7 @@ flowchart TD
           <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
         </tbody>
       </table></div>
-      <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). The Postgres command sets <code>hnsw.ef_search=200</code> and <code>hnsw.iterative_scan=relaxed_order</code>: an HNSW scan otherwise returns at most 40 rows by default, which would silently cap the <code>TopK × 5</code> hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so re-pull the image if it was fetched earlier. There is no API container and no reverse proxy — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
+      <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). The Postgres command sets <code>hnsw.ef_search=200</code> and <code>hnsw.iterative_scan=relaxed_order</code>: an HNSW scan otherwise returns at most 40 rows by default, which would silently cap the <code>TopK × 5</code> hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so re-pull the image if it was fetched earlier. Compose runs no API container and no reverse proxy (<code>Document-Rag.Api/Dockerfile</code> can build a .NET 11 Alpine image from <code>src/Backend</code>, copying <code>Directory.Packages.props</code> first for Central Package Management, but compose does not use it) — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
 
       <h2>Logging</h2>
       <ul>
@@ -1037,7 +1037,7 @@ flowchart TD
       <div class="decision">
         <h3>Model provider behind one adapter (IAiProvider), Ollama as the only implementation</h3>
         <div class="chosen">CHOSEN → IAiProvider creates the chat client and the embedding generator and lists models; OllamaAiProvider is the only class that knows the provider; Ai:Provider selects it</div>
-        <p>Swapping provider means writing one adapter class and changing one config key. Today the adapter uses <code>OllamaSharp</code> (its <code>OllamaApiClient</code> is both the chat client and the embedding generator; it replaced the deprecated <code>Microsoft.Extensions.AI.Ollama</code> preview), on an <code>IHttpClientFactory</code> client with an infinite timeout so long local generations aren't cut off at 100 s. The provider-specific context-window option (<code>num_ctx</code>) is applied inside the adapter to <em>every</em> client — chat, enrichment and embedding — instead of reaching only the chat agent. App code, config keys and error text say "AI", not "Ollama". <code>ChatService</code> depends on <code>IRetrievalService</code>, <code>IDocumentScanService</code>, <code>IPromptBuilder</code>, <code>ISessionService</code> and the <code>AIAgent</code>, so retrieval, prompt wording, storage and the LLM stay independently replaceable. The hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> column; changing the embedding model means regenerating the schema and re-uploading documents. The Ollama .NET client package is a preview version; the adapter keeps replacing it cheap.</p>
+        <p>Swapping provider means writing one adapter class and changing one config key. Today the adapter uses <code>OllamaSharp</code> (its <code>OllamaApiClient</code> is both the chat client and the embedding generator; it replaced the deprecated <code>Microsoft.Extensions.AI.Ollama</code> preview), on an <code>IHttpClientFactory</code> client with an infinite timeout so long local generations aren't cut off at 100 s; in exchange every call without a user who can cancel it (model listing, title generation, ingestion embedding, enrichment, scan verification) sets its own time limit. The provider-specific context-window option (<code>num_ctx</code>) is applied inside the adapter to <em>every</em> client — chat, enrichment and embedding — instead of reaching only the chat agent. App code, config keys and error text say "AI", not "Ollama". <code>ChatService</code> depends on <code>IRetrievalService</code>, <code>IDocumentScanService</code>, <code>IPromptBuilder</code>, <code>ISessionService</code> and the <code>AIAgent</code>, so retrieval, prompt wording, storage and the LLM stay independently replaceable. The hard constraint isn't the client abstraction — it's that the embedding dimensionality (1536, requested from <code>qwen3-embedding:4b</code> via <code>AiOptions.EmbeddingDimensions</code>) is baked into the <code>vector(1536)</code> column; changing the embedding model means regenerating the schema and re-uploading documents.</p>
       </div>
 
       <div class="decision">

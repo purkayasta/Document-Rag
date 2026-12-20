@@ -1,23 +1,24 @@
 # API Reference
 
 All routes are minimal APIs, mapped by `Endpoints/*.cs` and registered in
-`EndpointConfiguration.MapApiEndpoints()`.
+`EndpointConfiguration.MapApiEndpoints()`. Every endpoint is also exercised in
+`src/Backend/Document-Rag.Api/Document-Rag.Api.http`.
 
 ## Error responses
 
 `ExceptionHandlingMiddleware` maps unhandled exceptions to a JSON `{ "error": "..." }`
 body: `DuplicateDocumentException` → **409**, `DocumentConversionException` → **422**,
-`HttpRequestException` (Ollama unreachable) → **503**, anything else → **500**. 4xx
-rejections are logged as warnings, 5xx as errors with the stack trace. Validation
-failures raised directly by endpoints (e.g. bad file type) return **400** with a plain
-string body.
+`HttpRequestException` (model provider unreachable, "AI service is unavailable.") → **503**,
+anything else → **500**. 4xx rejections are logged as warnings, 5xx as errors with the stack
+trace. Validation failures raised directly by endpoints (e.g. bad file type) return **400**
+with a plain string body.
 
 ## Documents (`DocumentEndpoints.cs`)
 
 | Verb | Route | Description |
 |---|---|---|
-| POST | `/documents` | Multipart upload (form field `file`; `.pdf`, `.docx`, `.txt`, `.md`; 15MB cap → **400** otherwise). Hashes + stores it, inserts a `Pending` row, enqueues it for background processing. Returns **201** `{ id, fileName, status }`; **409** if identical content is already indexed. |
-| GET | `/documents?page=&pageSize=` | Paginated list of documents, newest first — summaries with chunk count, tags, status, `error`. `page` defaults to 1, `pageSize` to 20 (clamped 1–100). Returns a `PagedResponse<DocumentSummary>` (`items`, `page`, `pageSize`, `totalCount`, `totalPages`). |
+| POST | `/documents` | Multipart upload (form field `file`; `.pdf`, `.docx`, `.txt`, `.md`; 15MB cap → **400** otherwise). Hashes + stores it, inserts a `Pending` row, enqueues it for background processing. Returns **201** `{ id, fileName, status }`; **409** if identical content is already indexed. Uploading a different file with an existing file name replaces the old document (the new one is saved first, then the old one and its file are deleted). |
+| GET | `/documents?page=&pageSize=` | Paginated list of documents, newest first — summaries with chunk count, status, `error`. `page` defaults to 1, `pageSize` to 20 (clamped 1–100). Returns a `PagedResponse<DocumentSummary>` (`items`, `page`, `pageSize`, `totalCount`, `totalPages`). |
 | GET | `/documents/{id:long}` | Single document detail (includes `error`, `processedAt`) or **404**. |
 | GET | `/documents/stats` | Ingestion metrics snapshot — `{ total, succeeded, failed, recentFailureRatio }`. |
 | DELETE | `/documents/{id:long}` | Deletes the document row and its stored file. **204** / **404**. |
@@ -31,32 +32,42 @@ string body.
 | GET | `/sessions?page=&pageSize=` | Paginated session summaries (`id`, `title`, `createdAt`, `updatedAt`, `messageCount`, `lastMessage` — first 80 chars of the latest assistant reply), most recently updated first. Same `PagedResponse<T>` shape as `/documents`. |
 | GET | `/sessions/{sessionId:long}` | Full session detail (`id`, `title`, `createdAt`, `updatedAt`, `messages`), or **404**. |
 | PATCH | `/sessions/{sessionId:long}` | Rename a session — body `{ title }` (1–200 chars, else **400**). **200** `{ id, title, updatedAt }` / **404**. |
-| POST | `/sessions/{sessionId:long}/title` | Generate a title from the conversation via the chat LLM. Only acts while the session still has its default `New Conversation…` title and has 4+ messages; otherwise returns the session unchanged. **200** `{ id, title, updatedAt }` / **404**. The UI calls this after a reply completes. |
+| POST | `/sessions/{sessionId:long}/title` | Generate a title from the conversation via the chat model (60 s limit; on timeout the title is left unchanged). Only acts while the session still has its default `New Conversation…` title and has 4+ messages; otherwise returns the session unchanged. **200** `{ id, title, updatedAt }` / **404**. The UI calls this after a reply completes. |
 | DELETE | `/sessions/{sessionId:long}` | Delete a session (cascades its messages). **204** / **404**. |
 | GET | `/sessions/{sessionId:long}/messages` | List messages for a session (`id`, `role`, `content`, `createdAt`, `promptTokens`, `completionTokens`, `citations`, `searchTokens`), or **404**. |
-| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Body `{ content }`. Streams the answer via SSE. |
+| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Body `{ content, mode? }` where `mode` is `"search"` (default) or `"scan"`; any other value is a **400**. Streams the answer via SSE. |
 
 ### The chat endpoint in detail
 
 `POST /sessions/{sessionId}/messages` is the one non-trivial endpoint — it streams
 Server-Sent Events (`data: {json}\n\n`, camelCase) rather than returning a single JSON body:
 
-- Zero or more `{"type":"token","content":"..."}` events, one per streamed LLM token.
+- Zero or more `{"type":"token","content":"..."}` events, one per streamed LLM token. In scan
+  mode the code-built result arrives as a single `token` event.
+- Scan mode only: `{"type":"progress","checked":N,"total":M}` events while documents are being
+  verified (`total` is at most `Rag:VerifyMaxDocuments`). Never sent in search mode, and not
+  sent at all for presence-only scans.
 - A final event, either:
   - `{"type":"done","messageId":...,"promptTokens":...,"completionTokens":...,"searchTokens":...,"citations":[{"documentId":...,"fileName":...,"relevance":...}]}`
     — `citations` is one entry per distinct source document behind the answer, sorted by
     descending relevance.
   - `{"type":"done","messageId":...,"noContext":true,"searchTokens":...}` if no chunk
-    cleared the relevance threshold (no LLM call was made in that case; `searchTokens`
-    still reflects the question-embedding call).
+    cleared the relevance floor (no LLM call was made in that case; `searchTokens` still
+    reflects the question-embedding call). No `token` event precedes it — the canned answer
+    is persisted but not streamed, so the frontend fills the bubble itself (see
+    [08-frontend.md](08-frontend.md)).
   - `{"type":"error","message":"Failed to generate a response. Please try again."}` if
     retrieval or generation throws mid-stream (the status code is already 200 by then).
-    Nothing from the failed turn is persisted.
 - **404** (before any streaming) if the session doesn't exist.
 - The request is cancellable — the document and session endpoints thread the request's
-  `CancellationToken` down through the service layer, so a client disconnect (e.g.
-  navigating away mid-stream) stops in-flight retrieval/generation instead of running it
-  to completion unread; the disconnect is logged and the turn is not persisted.
+  `CancellationToken` down through the service layer, so a client disconnect (navigating
+  away mid-stream, or the UI's Cancel button during a scan) stops in-flight retrieval,
+  verification or generation instead of running it to completion unread; the disconnect is
+  logged and the turn is not persisted.
+
+The user question and the answer are saved only after the answer is complete, so a failed
+or cancelled turn normally leaves nothing behind. They are written by two separate saves,
+so a failure *between* them (rare) can leave the question stored without an answer.
 
 See [05-rag-query-pipeline.md](05-rag-query-pipeline.md) for what happens between the
 request arriving and the first token being emitted.
@@ -65,9 +76,9 @@ request arriving and the first token being emitted.
 
 | Verb | Route | Description |
 |---|---|---|
-| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and Ollama model availability (`GET /api/tags`, via OllamaSharp's `ListLocalModelsAsync`) for both the embedding and chat models. Logs a warning when any check is degraded. |
+| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and model availability, asked of `IAiProvider` (for Ollama, `GET /api/tags` via OllamaSharp's `ListLocalModelsAsync`, capped at 10 s), for the embedding, chat and enrichment models. An unreachable or unresponsive model provider is reported as unavailable models (still **200**), not as an error. Logs a warning when any check is degraded. |
 
-Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: {ok, name} }` — consumed directly by the frontend's `HealthPage` (one card per check).
+Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: {ok, name}, enrichmentModel: {ok, name} }` — consumed directly by the frontend's `HealthPage` (one row per check).
 
 ## Logs (`LogEndpoints.cs`)
 

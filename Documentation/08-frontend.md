@@ -57,7 +57,7 @@ current route with `useCurrentRoute()` (first match in the route table, else
 | `/chat/:sessionId` | `ChatPage` | A specific conversation |
 | `/documents` | `DocumentsPage` | Upload, list, delete documents |
 | `/logs` | `LogsPage` | Live backend log stream |
-| `/health` | `HealthPage` | DB / embedding model / chat model status |
+| `/health` | `HealthPage` | DB / embedding / chat / enrichment model status |
 | anything else | `NotFoundPage` | "Page not found" screen with the bad path and a link back to chat |
 
 ## Layout
@@ -89,12 +89,15 @@ refreshes. Deleting the open session navigates back to `/`.
   Two exceptions besides streaming chat: `documentService.upload` uses `XMLHttpRequest`
   (for upload progress events), and `logService.stream` uses `EventSource` on
   `GET /api/logs/stream`.
-- `messageService.ts`'s `send()` is the one exception: it can't use `EventSource` (which
-  only supports GET), so it issues a raw `fetch(POST /api/sessions/{id}/messages)` and
-  manually reads the `text/event-stream` response body — splitting on `\n\n`, stripping
-  the `data: ` prefix, and JSON-parsing each event (`{type:"token"}` /
-  `{type:"done", ...}`; an `{type:"error"}` event throws) as it arrives. See [03-api-reference.md](03-api-reference.md) for
-  the exact event shapes this is parsing.
+- `messageService.ts`'s `send(sessionId, content, mode, handlers, signal)` is the one
+  exception: it can't use `EventSource` (which only supports GET), so it issues a raw
+  `fetch(POST /api/sessions/{id}/messages)` with `{ content, mode }` and manually reads the
+  `text/event-stream` response body. The framing is a pure function, `parseChatEvents` in
+  `services/ChatEvent.ts`: it splits buffered text on `\n\n`, keeps the unfinished tail for
+  the next read, strips the `data: ` prefix and skips malformed frames. `send` then
+  dispatches each event (`token` → `onToken`, `progress` → `onProgress`, `done` → `onDone`;
+  an `error` event throws). See [03-api-reference.md](03-api-reference.md) for the exact
+  event shapes.
 
 ## Chat streaming UX (`useMessages.ts`)
 
@@ -121,6 +124,25 @@ never shows another session's messages or leaks its tokens. `ChatPage` keys
 4. On failure the optimistic pair is removed, a toast is shown, and `ChatPage` shows a
    "Message failed to send" banner with a Retry button (`retryLastMessage`).
 
+**Empty replies never leave a loader behind.** A `noContext` reply streams no tokens, and a
+model can also return nothing. On `done`, `getFinalAnswerContent` (in `services/ChatEvent.ts`)
+keeps whatever streamed, or else substitutes the no-context message or "The model returned an
+empty response.", so the placeholder bubble never stays an empty typing indicator. The
+no-context text mirrors `PromptBuilder.NoContextAnswer`, so a reload shows the same wording.
+
+## Search / Scan toggle and scan progress
+
+`MessageInput` has a Search / Scan toggle built from the existing `Button` (`aria-pressed`),
+with a one-line hint that scan is for "how many" / "list all" questions; the chosen mode is
+sent with the message and remembered with a failed send so Retry reuses it. In scan mode the
+backend sends `progress` events while it verifies documents; `useMessages` keeps them per
+session (`scanProgress`) and `ChatPage` shows a `Progress` bar ("Verified 12 of 30") with a
+Cancel button above the input. Cancel aborts the fetch (the backend treats it as a
+disconnect), removes the two local bubbles and toasts "Scan cancelled". The Cancel button
+appears with the first progress event, so it is not available during the initial search or
+classification. The result is Markdown, rendered like any answer, with citations as source
+badges.
+
 ## Documents UX
 
 `DocumentUpload.tsx` is a native `<input type="file" multiple>` inside a `<label>` plus
@@ -132,7 +154,7 @@ persisted document list, and pages through the backend's paginated `/documents` 
 (loads page 1 up front, exposes `hasMore`/`loadMore` for the rest). While any document is
 `Pending`/`Processing`, it polls for updates every 2s so status transitions show up
 without a manual refresh. `DocumentList`/`DocumentItem` render in-progress uploads (name +
-progress bar) above completed documents (status icon, tag badges, hover-reveal delete),
+progress bar) above completed documents (status icon, hover-reveal delete),
 and a hover-reveal retry action + inline error message for `Failed` documents
 (`retryDocument` → `POST /documents/{id}/retry`). This mirrors the backend's
 sync-accept/async-process split ([04-ingestion-pipeline.md](04-ingestion-pipeline.md)) —

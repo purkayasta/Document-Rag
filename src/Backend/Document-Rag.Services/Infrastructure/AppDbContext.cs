@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
-using Document_Rag.Services.Models;
 using Document_Rag.Services.Infrastructure.Configurations;
+using Document_Rag.Services.Infrastructure.Entities;
 
 namespace Document_Rag.Services.Infrastructure;
 

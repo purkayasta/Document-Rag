@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using Document_Rag.Services.Models;
+using Document_Rag.Services.Infrastructure.Entities;
 
 namespace Document_Rag.Services.Infrastructure.Configurations;
 

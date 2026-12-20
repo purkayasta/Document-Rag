@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Document_Rag.Services.Logging;
+using Document_Rag.Services.Models.Logging;
 
 namespace Document_Rag.Api.Endpoints;
 

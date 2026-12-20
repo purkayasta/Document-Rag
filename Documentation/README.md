@@ -9,11 +9,12 @@ exists, why it was built that way, and the trade-offs of the choice made.
 | [01-system-overview.md](01-system-overview.md) | Full-stack + backend architecture, project layout, request lifecycle |
 | [02-domain-model.md](02-domain-model.md) | Entities, relationships, ER diagram, schema |
 | [03-api-reference.md](03-api-reference.md) | Every HTTP endpoint, verbs, request/response shapes |
-| [04-ingestion-pipeline.md](04-ingestion-pipeline.md) | Upload → convert → chunk → embed → tag pipeline |
-| [05-rag-query-pipeline.md](05-rag-query-pipeline.md) | Retrieval + LLM answer pipeline, chunking/embedding mechanics |
+| [04-ingestion-pipeline.md](04-ingestion-pipeline.md) | Upload → convert → structure-aware chunk → enrich (summary + facts) → embed pipeline; duplicate and replace rules |
+| [05-rag-query-pipeline.md](05-rag-query-pipeline.md) | Hybrid retrieval, prompt construction, streaming answers, scan mode, configuration |
 | [06-persistence-and-infra.md](06-persistence-and-infra.md) | Postgres/pgvector schema, migrations, docker-compose, logging, caching |
 | [07-design-decisions.md](07-design-decisions.md) | Key design choices, alternatives considered, pros/cons |
-| [08-frontend.md](08-frontend.md) | React/Vite UI: stack, in-house router, routes, SSE streaming, Markdown rendering, upload UX, theming, scripts |
+| [08-frontend.md](08-frontend.md) | React/Vite UI: stack, in-house router, routes, SSE streaming, scan toggle, Markdown rendering, upload UX, theming, scripts |
+| [09-testing.md](09-testing.md) | xUnit and `node --test` suites: what is covered and what deliberately is not |
 | [PROJECT-MEMORY.md](PROJECT-MEMORY.md) | Working notes and conventions not obvious from the code alone |
 
 For a single-page visual guide (overview + tabbed detail, mermaid diagrams), open

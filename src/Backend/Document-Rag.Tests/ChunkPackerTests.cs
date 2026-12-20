@@ -1,7 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Document_Rag.Services.Ingestion.Chunking;
+using Document_Rag.Services.Models.Ingestion;
 using Document_Rag.Services.Options;
-using Document_Rag.Services.Services;
 
 namespace Document_Rag.Tests;
 

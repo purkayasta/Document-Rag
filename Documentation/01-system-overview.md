@@ -1,10 +1,17 @@
 # System Overview
 
 Document-Rag is a local, single-user document RAG (retrieval-augmented generation) app:
-upload documents, they get chunked and embedded, then a chat interface answers questions
-grounded in those documents, citing sources. Everything runs locally — Postgres+pgvector
-in Docker, Ollama on the host for both embeddings and chat, and a React SPA talking to
-the API over HTTP/SSE.
+upload documents, they get converted, chunked by structure, summarised and embedded, then a
+chat interface answers questions grounded in those documents, citing sources — or says it
+found nothing when no passage is relevant. Everything runs locally — Postgres+pgvector in
+Docker for storage, vector search and keyword search, a local model provider (Ollama today)
+on the host for embeddings, chat and document summaries, and a React SPA talking to the API
+over HTTP/SSE.
+
+A message is answered in one of two modes: **search** (the normal chat path — the few most
+relevant passages, hybrid vector + keyword retrieval) or **scan** ("how many…" / "list
+every…" questions — every document considered, at most 30 read by the model, the answer built
+in code). See [05-rag-query-pipeline.md](05-rag-query-pipeline.md).
 
 ## Full-stack layout
 
@@ -13,7 +20,7 @@ flowchart LR
     Browser["Browser<br/>React SPA (Vite dev server, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
     API --> SVC["Document-Rag.Services<br/>domain + business logic"]
     SVC --> DB[(Postgres + pgvector)]
-    SVC --> Ollama[Ollama<br/>embeddings + chat]
+    SVC --> Ollama[Ollama<br/>embeddings + chat + enrichment]
 ```
 
 The frontend (`src/Frontend/document-rag-ui`) is a separate Vite/React project, not part
@@ -22,8 +29,8 @@ dev-server proxy (`/api/*` → `http://localhost:5240`, prefix stripped).
 
 ## Backend project layout
 
-Two .NET assemblies (`src/Backend/Document-Rag.slnx`), no separate Domain/Infrastructure
-projects:
+`src/Backend/Document-Rag.slnx` holds three .NET 11 projects — two production assemblies plus
+a test project, no separate Domain/Infrastructure projects:
 
 ```mermaid
 flowchart LR
@@ -35,28 +42,38 @@ flowchart LR
         Dto[Dtos/*]
     end
     subgraph SVC["Document-Rag.Services  (class library)"]
-        Models[Models/*<br/>entities]
-        Infra[Infrastructure/*<br/>AppDbContext, EF configs, migrations]
-        Services[Services/*<br/>ingestion, chunking, RAG, chat, session, title generation]
-        BG[BackgroundServices/*<br/>DocumentProcessingWorker]
+        Models[Models/*<br/>data-only records]
+        Infra[Infrastructure/*<br/>entities, AppDbContext, EF configs, migrations]
+        Features[Chat, Sessions, Documents,<br/>Retrieval, Scan, Health]
+        Ai[Ai/*<br/>IAiProvider + OllamaAiProvider]
+        Ing[Ingestion/*<br/>worker, converters, chunking, enrichment]
         Log[Logging/*<br/>Serilog broadcast sink]
         Opt[Options/*<br/>strongly-typed config]
     end
+    subgraph TST["Document-Rag.Tests  (xUnit)"]
+        Tests[Pure-logic unit tests]
+    end
     API -->|references| SVC
+    TST -->|references| SVC
 ```
 
 `Document-Rag.Api` is deliberately thin — routing and DI wiring only, no business logic.
-Everything that touches the database, an LLM, or the filesystem lives in
+Everything that touches the database, a model, or the filesystem lives in
 `Document-Rag.Services`, whose `ServiceCollectionExtensions.AddApplicationServices` is the
-single DI entry point (options, `AppDbContext`, Ollama `IChatClient`/embedding generator,
-the singleton `AIAgent`, and every service behind its interface). Non-entity classes are
-`sealed` by default.
+single DI entry point: options, `AppDbContext`, the chat client, a keyed enrichment
+`IChatClient` and the embedding generator (all three built by `IAiProvider`), the singleton
+`AIAgent`, and every service behind its interface. Non-entity classes are `sealed` by default.
 
-There used to be a third project, `Document-Rag.Migrator` (a console app that ran raw
+NuGet versions are centralized (Central Package Management) in
+`src/Backend/Directory.Packages.props`; the `.csproj` files reference packages without a
+version. The model provider adapter uses [OllamaSharp](https://github.com/awaescher/OllamaSharp)
+on top of `Microsoft.Extensions.AI`, and the chat agent is `Microsoft.Agents.AI`.
+
+There used to be a fourth project, `Document-Rag.Migrator` (a console app that ran raw
 `.sql` scripts). It has been removed and replaced by standard EF Core Migrations living
 inside `Document-Rag.Services/Infrastructure/Migrations`. See
 [07-design-decisions.md](07-design-decisions.md#migrations-ef-core-vs-hand-rolled-sql) for
-why.
+why. Tests are described in [09-testing.md](09-testing.md).
 
 ## Request lifecycle
 
@@ -75,7 +92,7 @@ flowchart TD
     SessEp --> DocSvc
     HealthEp --> DocSvc
     DocSvc --> DB[(Postgres + pgvector)]
-    DocSvc --> Ollama[Ollama<br/>embeddings + chat]
+    DocSvc --> Ollama["Model provider (Ollama)<br/>embeddings + chat + enrichment"]
 ```
 
 Startup order in `Program.cs`: configure Serilog (`AddSerilogLogging`) → register services
@@ -85,18 +102,28 @@ wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`
 
 `ExceptionHandlingMiddleware` maps `DuplicateDocumentException` → 409 and
 `DocumentConversionException` → 422 (logged as warnings, no stack trace),
-`HttpRequestException` (Ollama unreachable) → 503 and anything else → 500 (logged as
-errors); `RequestLoggingMiddleware` logs method, path, status and elapsed ms for every
-request.
+`HttpRequestException` (model provider unreachable, reported as "AI service is
+unavailable.") → 503 and anything else → 500 (logged as errors);
+`RequestLoggingMiddleware` logs method, path, status and elapsed ms for every request.
+
+The CORS policy allows any origin, method and header. The SPA does not need it (it reaches
+the API through the same-origin Vite proxy); it only matters for clients calling
+`localhost:5240` directly. The API has no authentication — it is meant to be reachable from
+the local machine only.
 
 ## Runtime dependencies
 
 | Dependency | Role | Where it runs |
 |---|---|---|
-| PostgreSQL 16 + pgvector | Relational data + vector similarity search, one datastore | Docker (`docker-compose.yml`) |
-| Ollama | Embeddings (`nomic-embed-text`, 768-dim) + chat (`phi4-mini`, `num_ctx` 8192) | Host machine, `localhost:11434` |
-| Local disk | Uploaded file storage (`FileStorageOptions.UploadPath`) | API host filesystem |
+| PostgreSQL 16 + pgvector | Relational data, vector similarity search and full-text search, one datastore | Docker (`docker-compose.yml`) |
+| Model provider (Ollama today) | Embeddings (`qwen3-embedding:4b`, 1536-dim), chat (`qwen3.5:9b-mlx`) and enrichment (summaries/facts; the chat model unless `Ai:EnrichmentModel` is set). Context window `Ai:ContextWindowTokens` (8192) applied to every client; thinking is switched off for chat calls | Host machine, `localhost:11434` |
+| Local disk | Uploaded file storage (`FileStorage:UploadPath`) | API host filesystem |
 | React SPA | Chat/documents/logs/health UI | Vite dev server (or a static build), `localhost:5173` |
+
+The model provider is hidden behind `IAiProvider` (create a chat client, create an embedding
+generator, list available models). `OllamaAiProvider` is the only class that knows it is
+Ollama; `Ai:Provider` selects the adapter at startup and an unknown value fails fast with a
+clear error.
 
 `docker-compose.yml` only runs Postgres — the API self-migrates its schema on startup
 (EF Core, see [06-persistence-and-infra.md](06-persistence-and-infra.md#migrations)) and

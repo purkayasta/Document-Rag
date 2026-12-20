@@ -1,5 +1,6 @@
 using System.Text.Json;
-using Document_Rag.Services.Services.Exceptions;
+using Document_Rag.Services.Documents;
+using Document_Rag.Services.Ingestion.Converters;
 
 namespace Document_Rag.Api.Middlewares;
 
