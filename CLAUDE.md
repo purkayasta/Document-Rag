@@ -98,7 +98,7 @@ the .NET solution):
 ## Documentation
 
 Detailed architecture analysis lives in `Documentation/` — start at
-`Documentation/README.md` for the index (`Documentation/index.html` is the single-page
+`Documentation/README.md` for the index (`docs/index.html` is the single-page
 visual version). Covers: system overview, domain model, API reference, ingestion
 pipeline, RAG query pipeline (hybrid search + scan mode), persistence/infra, design decisions
 with pros/cons, the frontend, and testing. `Documentation/PROJECT-MEMORY.md` holds working notes/conventions that aren't

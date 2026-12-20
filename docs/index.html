@@ -7,9 +7,12 @@
 <meta name="description" content="Single-page architecture guide and roadmap for Document-Rag: overview, domain model, API, ingestion, RAG pipeline, infra, design decisions, frontend." />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
+    --font-body:"Inter", system-ui, sans-serif;
+    --font-heading:"Space Grotesk", var(--font-body);
+    --font-mono:"Geist Mono", ui-monospace, monospace;
     --bg:#0f1115;
     --surface:#171a21;
     --surface-2:#1d212a;
@@ -22,10 +25,8 @@
     --danger:#f87171;
     --warning:#fbbf24;
     --success:#4ade80;
-    --diagram-bg:#eef2ff;
-    --diagram-text:#1a1d24;
-    --diagram-line:#5b6270;
-    --diagram-border:#7c8cff;
+    --diagram-bg:#151826;
+    --diagram-border:#3d466f;
     --code-bg:#11151c;
     --shadow: 0 8px 24px rgba(0,0,0,0.35);
   }
@@ -44,6 +45,8 @@
     --success:#15803d;
     --code-bg:#eef0f3;
     --shadow: 0 6px 18px rgba(20,20,30,0.08);
+    --diagram-bg:#eef2ff;
+    --diagram-border:#7c8cff;
   }
   @media (prefers-color-scheme: light){
     :root:not([data-theme="dark"]){
@@ -51,6 +54,7 @@
       --text:#1a1d24; --text-muted:#5b6270; --accent:#0d9488; --accent-strong:#0f766e;
       --accent-contrast:#ecfdf5; --danger:#dc2626; --warning:#b45309; --success:#15803d;
       --code-bg:#eef0f3; --shadow: 0 6px 18px rgba(20,20,30,0.08);
+      --diagram-bg:#eef2ff; --diagram-border:#7c8cff;
     }
   }
 
@@ -59,17 +63,17 @@
   body{
     background:var(--bg);
     color:var(--text);
-    font-family:"Inter", system-ui, sans-serif;
+    font-family:var(--font-body);
     line-height:1.6;
     -webkit-font-smoothing:antialiased;
   }
   h1,h2,h3,h4{
-    font-family:ui-monospace, monospace;
+    font-family:var(--font-heading);
     font-weight:600;
     text-wrap:balance;
     letter-spacing:-0.01em;
   }
-  code, .mono{ font-family:ui-monospace, monospace; }
+  code, .mono{ font-family:var(--font-mono); }
   a{ color:var(--accent-strong); }
   ::selection{ background:var(--accent); color:var(--accent-contrast); }
 
@@ -109,7 +113,7 @@
     display:inline-flex;
     align-items:center;
     gap:8px;
-    font-family:ui-monospace, monospace;
+    font-family:var(--font-mono);
     font-size:15px;
     font-weight:700;
     color:var(--text);
@@ -136,7 +140,7 @@
     transition:background .12s ease, color .12s ease;
   }
   nav.tabs button .num{
-    font-family:ui-monospace, monospace;
+    font-family:var(--font-mono);
     font-size:11px;
     color:var(--text-muted);
     opacity:.7;
@@ -187,7 +191,7 @@
     font-size:11.5px;
     color:var(--accent-strong);
     font-weight:600;
-    font-family:ui-monospace, monospace;
+    font-family:var(--font-mono);
   }
   .tab-panel h1{ font-size:28px; margin:6px 0 8px; }
   .tab-panel > .lede{ font-size:15.5px; color:var(--text-muted); max-width:70ch; margin-bottom:28px; }
@@ -207,7 +211,7 @@
     border-radius:10px;
     padding:14px 16px;
   }
-  .stat .n{ font-family:ui-monospace,monospace; font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .stat .n{ font-family:var(--font-mono); font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
   .stat .l{ font-size:12px; color:var(--text-muted); margin-top:2px; }
 
   /* chips */
@@ -215,7 +219,7 @@
   .chip{
     display:inline-flex; align-items:center; gap:6px;
     background:var(--surface-2); border:1px solid var(--border);
-    border-radius:999px; padding:5px 12px; font-size:12.5px; font-family:ui-monospace,monospace;
+    border-radius:999px; padding:5px 12px; font-size:12.5px; font-family:var(--font-mono);
     color:var(--text);
   }
 
@@ -232,7 +236,7 @@
     transition:border-color .12s ease, transform .12s ease;
   }
   .roadmap-card:hover{ border-color:var(--accent); transform:translateY(-2px); }
-  .roadmap-card .num{ font-family:ui-monospace,monospace; font-size:11px; color:var(--accent-strong); }
+  .roadmap-card .num{ font-family:var(--font-mono); font-size:11px; color:var(--accent-strong); }
   .roadmap-card h4{ margin:6px 0 4px; font-size:14.5px; }
   .roadmap-card p{ margin:0; font-size:12.8px; color:var(--text-muted); }
 
@@ -241,14 +245,14 @@
   table{ border-collapse:collapse; width:100%; font-size:13.5px; min-width:480px; }
   thead th{
     text-align:left; background:var(--surface-2); color:var(--text-muted);
-    font-family:ui-monospace,monospace; font-weight:600; font-size:11.5px;
+    font-family:var(--font-mono); font-weight:600; font-size:11.5px;
     text-transform:uppercase; letter-spacing:.04em;
     padding:10px 14px; border-bottom:1px solid var(--border);
   }
   tbody td{ padding:10px 14px; border-bottom:1px solid var(--border); vertical-align:top; }
   tbody tr:last-child td{ border-bottom:none; }
   tbody td code{ background:var(--code-bg); padding:1px 6px; border-radius:5px; font-size:12.5px; }
-  td.verb{ font-family:ui-monospace,monospace; font-weight:600; }
+  td.verb{ font-family:var(--font-mono); font-weight:600; }
   .v-get{ color:var(--success); }
   .v-post{ color:var(--accent-strong); }
   .v-patch{ color:var(--warning); }
@@ -265,6 +269,8 @@
     box-shadow:var(--shadow);
   }
   .diagram .mermaid{ display:flex; justify-content:center; min-width:560px; }
+  /* hidden panels are laid out off-view while diagrams render, so labels can be measured */
+  .tab-panel.measuring:not(.active){ display:block; visibility:hidden; position:absolute; top:0; left:0; width:100%; }
   .diagram-caption{ font-size:12px; color:var(--text-muted); margin:-20px 0 30px; }
 
   /* animated "flowing" edges — dash pattern scrolls along each path via
@@ -305,7 +311,7 @@
   }
   .decision h3{ margin:0 0 4px; font-size:15px; }
   .decision .chosen{
-    font-size:12.5px; color:var(--accent-strong); font-family:ui-monospace,monospace;
+    font-size:12.5px; color:var(--accent-strong); font-family:var(--font-mono);
     margin-bottom:8px;
   }
   .decision p{ font-size:13.8px; margin:8px 0 0; }
@@ -314,7 +320,7 @@
   .tradeoff-grid .pro, .tradeoff-grid .con{ font-size:13px; padding:10px 12px; border-radius:8px; }
   .tradeoff-grid .pro{ background:color-mix(in srgb, var(--success) 12%, transparent); }
   .tradeoff-grid .con{ background:color-mix(in srgb, var(--danger) 10%, transparent); }
-  .tradeoff-grid .label{ font-family:ui-monospace,monospace; font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; opacity:.75; display:block; margin-bottom:4px; }
+  .tradeoff-grid .label{ font-family:var(--font-mono); font-size:10.5px; text-transform:uppercase; letter-spacing:.05em; opacity:.75; display:block; margin-bottom:4px; }
 
   footer.page-footer{
     margin-top:60px; padding-top:20px; border-top:1px solid var(--border);
@@ -328,7 +334,7 @@
       display:flex; align-items:center; justify-content:space-between;
       padding:14px 16px; background:var(--surface); border-bottom:1px solid var(--border);
     }
-    .mobile-bar button{ all:unset; cursor:pointer; color:var(--text); font-family:ui-monospace,monospace; font-size:13px; border:1px solid var(--border); padding:6px 10px; border-radius:8px; }
+    .mobile-bar button{ all:unset; cursor:pointer; color:var(--text); font-family:var(--font-mono); font-size:13px; border:1px solid var(--border); padding:6px 10px; border-radius:8px; }
     .sidebar{ display:none; }
     .sidebar.open{ display:flex; }
   }
@@ -1239,44 +1245,71 @@ flowchart TD
 
 <script src="vendor/mermaid.min.js"></script>
 <script>
-  mermaid.initialize({
-    startOnLoad:false,
-    theme:'base',
-    securityLevel:'loose',
-    fontFamily:'ui-monospace, monospace',
-    themeVariables:{
-      primaryColor:'#e0e7ff',
-      primaryTextColor:'#1a1d24',
-      primaryBorderColor:'#7c8cff',
-      lineColor:'#5b6270',
-      secondaryColor:'#f7f8fa',
-      tertiaryColor:'#ffffff',
-      fontSize:'14px'
+  const DIAGRAM_THEMES = {
+    light: {
+      darkMode:false, background:'#eef2ff',
+      primaryColor:'#e0e7ff', primaryTextColor:'#1a1d24', primaryBorderColor:'#7c8cff',
+      lineColor:'#5b6270', secondaryColor:'#f7f8fa', tertiaryColor:'#ffffff'
+    },
+    dark: {
+      darkMode:true, background:'#151826',
+      primaryColor:'#252b45', primaryTextColor:'#e6e8ec', primaryBorderColor:'#7c8cff',
+      lineColor:'#9096a3', secondaryColor:'#1d212a', tertiaryColor:'#1b1f30',
+      textColor:'#e6e8ec', edgeLabelBackground:'#1d212a',
+      noteBkgColor:'#2f2a17', noteTextColor:'#f3e8c0', noteBorderColor:'#8a7a3a',
+      attributeBackgroundColorOdd:'#1d212a', attributeBackgroundColorEven:'#232836',
+      rowOdd:'#1d212a', rowEven:'#232836'
     }
-  });
+  };
 
-  async function init(){
-    // Tabs/theme/nav must work even if mermaid fails or the CDN is unreachable —
-    // render diagrams best-effort, on the side, never gating the UI on them.
-    initTabs();
-    initTheme();
-    initMobileNav();
+  const systemPrefersLight = window.matchMedia('(prefers-color-scheme: light)');
+
+  function currentTheme(){
+    const chosen = document.documentElement.getAttribute('data-theme');
+    return chosen || (systemPrefersLight.matches ? 'light' : 'dark');
+  }
+
+  // Mermaid replaces each block with an SVG, so keep the source to redraw it in another theme.
+  const diagramSources = new Map();
+  let renderedTheme = null;
+  let renderQueue = Promise.resolve();
+
+  // Redraws only when the effective theme changed; queued so quick toggles can't overlap.
+  function refreshDiagrams(){
+    renderQueue = renderQueue.then(async () => {
+      const theme = currentTheme();
+      if (theme === renderedTheme) return;
+      renderedTheme = theme;
+      await renderDiagrams(theme);
+    });
+  }
+
+  async function renderDiagrams(theme){
+    mermaid.initialize({
+      startOnLoad:false,
+      theme:'base',
+      securityLevel:'loose',
+      fontFamily:'"Geist Mono", ui-monospace, monospace',
+      themeVariables:{ ...DIAGRAM_THEMES[theme], fontSize:'14px' }
+    });
 
     // Edge/relationship labels measure via getBoundingClientRect, which returns 0
-    // for anything under display:none — force every panel visible while mermaid
-    // renders, then let the .active class resume controlling visibility.
+    // for anything under display:none, so hidden panels need layout while mermaid renders.
     const panels = document.querySelectorAll('.tab-panel');
-    panels.forEach(p => { p.style.display = 'block'; });
+    panels.forEach(p => p.classList.add('measuring'));
 
-    const nodes = document.querySelectorAll('.mermaid');
+    const nodes = [...diagramSources.keys()];
     for (let i = 0; i < nodes.length; i++){
       const el = nodes[i];
+      el.closest('.diagram').querySelector('.diagram-error')?.remove();
+      el.innerHTML = diagramSources.get(el);
+      el.removeAttribute('data-processed');
       try{
         await mermaid.run({ nodes: [el] });
       } catch(err){
         console.error('Mermaid diagram #' + (i + 1) + ' failed to render:', err);
         el.closest('.diagram').insertAdjacentHTML('beforeend',
-          '<p style="color:var(--danger);font-family:ui-monospace,monospace;font-size:12px;margin-top:8px;">Diagram failed to render (see console).</p>');
+          '<p class="diagram-error" style="color:var(--danger);font-family:var(--font-mono);font-size:12px;margin-top:8px;">Diagram failed to render (see console).</p>');
       }
     }
 
@@ -1287,7 +1320,20 @@ flowchart TD
         path.style.strokeDashoffset = len % 16;
       });
 
-    panels.forEach(p => { p.style.display = ''; });
+    panels.forEach(p => p.classList.remove('measuring'));
+  }
+
+  function init(){
+    // Tabs/theme/nav must work even if mermaid fails to load —
+    // render diagrams best-effort, on the side, never gating the UI on them.
+    initTabs();
+    initTheme();
+    initMobileNav();
+
+    document.querySelectorAll('.mermaid').forEach(el => diagramSources.set(el, el.innerHTML));
+    systemPrefersLight.addEventListener('change', refreshDiagrams);
+    // Mermaid sizes boxes from measured text, so the diagram font has to be in before the first render.
+    document.fonts.load('14px "Geist Mono"').catch(() => {}).then(refreshDiagrams);
   }
 
   function initTabs(){
@@ -1316,6 +1362,7 @@ flowchart TD
       mode = mode === 'auto' ? 'dark' : mode === 'dark' ? 'light' : 'auto';
       localStorage.setItem('docrag-theme', mode);
       apply(mode);
+      refreshDiagrams();
     });
   }
 

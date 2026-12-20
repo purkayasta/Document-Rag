@@ -70,7 +70,7 @@ flowchart LR
 
 Full design write-up, including the trade-offs behind each choice, lives in
 [`Documentation/`](Documentation/README.md) — start there, or open
-[`Documentation/index.html`](Documentation/index.html) for a single-page visual guide.
+[`docs/index.html`](docs/index.html) for a single-page visual guide.
 
 ## Tech stack
 
@@ -136,5 +136,5 @@ Documentation/                 Architecture docs + single-page HTML guide
 See [`Documentation/README.md`](Documentation/README.md) for the full breakdown:
 system overview, domain model, API reference, ingestion pipeline, RAG query pipeline,
 persistence/infra, design decisions (pros/cons per choice), the frontend, and testing. Or open
-[`Documentation/index.html`](Documentation/index.html) for a single navigable page
+[`docs/index.html`](docs/index.html) for a single navigable page
 covering all of it.

@@ -18,5 +18,5 @@ exists, why it was built that way, and the trade-offs of the choice made.
 | [PROJECT-MEMORY.md](PROJECT-MEMORY.md) | Working notes and conventions not obvious from the code alone |
 
 For a single-page visual guide (overview + tabbed detail, mermaid diagrams), open
-[index.html](index.html) in a browser.
+[../docs/index.html](../docs/index.html) in a browser.
 
