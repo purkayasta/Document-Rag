@@ -1,4 +1,5 @@
-using Document_Rag.Services.Services;
+using Document_Rag.Services.Ingestion.Chunking;
+using Document_Rag.Services.Models.Ingestion;
 
 namespace Document_Rag.Tests;
 

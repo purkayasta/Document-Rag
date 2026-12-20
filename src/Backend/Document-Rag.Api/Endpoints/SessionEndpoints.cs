@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Document_Rag.Api.Dtos.Request;
 using Document_Rag.Api.Dtos.Response;
-using Document_Rag.Services.Services;
+using Document_Rag.Services.Chat;
+using Document_Rag.Services.Infrastructure.Entities;
+using Document_Rag.Services.Models.Chat;
+using Document_Rag.Services.Sessions;
 
 namespace Document_Rag.Api.Endpoints;
 
@@ -152,7 +155,7 @@ public static class SessionEndpoints
         await response.Body.FlushAsync(cancellationToken);
     }
 
-    private static MessageResponse ToMessageResponse(Document_Rag.Services.Models.Message m) =>
+    private static MessageResponse ToMessageResponse(Message m) =>
         new(m.Id, m.Role, m.Content, m.CreatedAt, m.PromptTokens, m.CompletionTokens,
             m.Citations.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance)), m.SearchTokens);
 }

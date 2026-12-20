@@ -1,7 +1,7 @@
 # Document-Rag
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white" alt=".NET 11" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL + pgvector" />
   <img src="https://img.shields.io/badge/Ollama-local%20LLM-000000?logo=ollama&logoColor=white" alt="Ollama" />
@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  Everything runs locally: Postgres + pgvector for storage and vector search, Ollama for
-  embeddings and chat. No cloud dependency, no API keys.
+  Everything runs locally: Postgres + pgvector for storage, vector search and keyword search,
+  Ollama for embeddings, chat and document summaries. No cloud dependency, no API keys.
 </p>
 
 ## Contents
@@ -40,15 +40,21 @@
 ## Features
 
 - **Drag-and-drop document upload** (`.pdf`, `.docx`, `.txt`, `.md`, 15MB cap) with
-  content-hash dedup and live ingestion status (Pending → Processing → Completed/Failed).
-- **Streaming chat**, grounded in your documents via vector search, with per-source
-  citations and a relevance-aware "answer directly / cautiously / don't know" framing.
+  content-hash dedup, replace-on-same-name, and live ingestion status
+  (Pending → Processing → Completed/Failed, with retry for failures).
+- **Structure-aware ingestion** — documents are chunked by their headings, lists and tables,
+  summarised once, and every chunk is embedded together with its document's context.
+- **Streaming chat**, grounded in your documents via hybrid vector + keyword search, with
+  per-source citations and a relevance-aware "answer directly / cautiously / don't know"
+  framing.
+- **Scan mode** for "how many…" / "list every…" questions — every document is considered, at
+  most 30 are read by the model, and the count, list and coverage are built in code.
 - **Rich answers** — replies render as Markdown: bold/italic, lists, tables, and code
   blocks with syntax highlighting (light and dark themes).
 - **Session management** — multiple conversations, auto-titled, renamed/deleted from a
   sidebar.
-- **Live backend log stream and health dashboard** in the UI itself (DB, embedding
-  model, and chat model status).
+- **Live backend log stream and health dashboard** in the UI itself (DB, embedding,
+  chat and enrichment model status).
 - **Lean, fully local frontend** — pages and the Markdown renderer are lazy-loaded, the
   font is bundled, and there are no third-party network requests.
 
@@ -57,33 +63,35 @@
 ```mermaid
 flowchart LR
     Browser["React SPA<br/>(chat, documents, logs, health)"] -->|HTTP + SSE| API["ASP.NET Core minimal API"]
-    API --> SVC["Services layer<br/>ingestion · chunking · vector search · chat"]
+    API --> SVC["Services layer<br/>ingestion · chunking · enrichment · hybrid search · scan · chat"]
     SVC --> DB[(Postgres + pgvector)]
-    SVC --> Ollama["Ollama<br/>nomic-embed-text (embed) · phi4-mini (chat)"]
+    SVC --> Ollama["Ollama<br/>qwen3-embedding:4b (embed) · qwen3.5:9b-mlx (chat) · qwen3.5:4b-mlx (summaries)"]
 ```
 
 Full design write-up, including the trade-offs behind each choice, lives in
 [`Documentation/`](Documentation/README.md) — start there, or open
-[`Documentation/index.html`](Documentation/index.html) for a single-page visual guide.
+[`docs/index.html`](docs/index.html) for a single-page visual guide.
 
 ## Tech stack
 
 | Layer | Stack |
 |---|---|
-| Backend | .NET 10, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` (Ollama-backed), Serilog |
+| Backend | .NET 11, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` + OllamaSharp, Serilog; NuGet versions in `Directory.Packages.props` |
 | Frontend | React 19, Vite 8 (React Compiler), TypeScript 7, Tailwind CSS v4, shadcn/ui, `react-markdown` + `rehype-highlight`, in-house router |
 | Data | PostgreSQL 16 + pgvector (HNSW cosine indexes) |
-| LLM/Embeddings | Ollama, local — `nomic-embed-text` (768-dim) + `phi4-mini` |
+| LLM/Embeddings | Ollama, local — `qwen3-embedding:4b` (1536-dim), `qwen3.5:9b-mlx` (chat), `qwen3.5:4b-mlx` (document summaries and facts) |
+| Tests / CI | xUnit v3, `node --test`, GitHub Actions |
 
 ## Quick start
 
-**Prerequisites:** .NET 10 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
+**Prerequisites:** .NET 11 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
 and running.
 
 ```bash
 # 1. Pull the models Ollama needs
-ollama pull nomic-embed-text
-ollama pull phi4-mini
+ollama pull qwen3-embedding:4b
+ollama pull qwen3.5:9b-mlx
+ollama pull qwen3.5:4b-mlx
 
 # 2. Start Postgres (with pgvector)
 docker compose up -d
@@ -98,6 +106,13 @@ npm install
 npm run dev
 ```
 
+The `-mlx` models are built for Apple silicon; on other hardware, pull the builds without that suffix
+and change the names in the settings files. `appsettings.Development.json` overrides
+`appsettings.json` when the API runs in Development.
+
+The schema is a single regenerated migration, so a database created by an earlier version does not
+upgrade in place. `docker compose down -v` deletes it, **including all documents and chats**.
+
 The frontend dev server (`http://localhost:5173`) proxies `/api/*` to the backend
 (`http://localhost:5240`). Open `http://localhost:5173`, upload a document, and start
 chatting.
@@ -105,7 +120,7 @@ chatting.
 Other frontend scripts: `npm run build` (type-check + production bundle), `npm run lint`
 (oxlint), `npm test` (Node's built-in test runner). To build the backend, use
 `src/Backend/CleanAndRebuild.sh` (macOS/Linux) or `CleanAndRebuild.ps1` (Windows) rather
-than a bare `dotnet build`.
+than a bare `dotnet build`; run the backend tests with `dotnet test src/Backend/Document-Rag.Tests`.
 
 Connection strings, Ollama host/model names, and RAG tuning knobs (chunk size, relevance
 thresholds, etc.) live in `src/Backend/Document-Rag.Api/appsettings.json`.
@@ -116,17 +131,21 @@ thresholds, etc.) live in `src/Backend/Document-Rag.Api/appsettings.json`.
 src/
   Backend/
     Document-Rag.Api/         ASP.NET Core host — Program.cs, endpoints, DI wiring, DTOs
-    Document-Rag.Services/     Domain models, EF Core + migrations, ingestion/RAG/chat services
+    Document-Rag.Services/     Feature folders (chat, ingestion, retrieval, scan, ...), Models/, Infrastructure/ (entities, EF Core, migrations)
+    Document-Rag.Tests/        xUnit tests for the pure logic (chunking, prompt building)
+    Directory.Packages.props   Central NuGet package versions for all three projects
   Frontend/
     document-rag-ui/           React + Vite SPA — pages/, components/, hooks/, services/ (API calls), lib/ (router, theme, utils)
 docker-compose.yml            Postgres + pgvector (only; API/frontend run locally, Ollama on host)
-Documentation/                 Architecture docs + single-page HTML guide
+Documentation/                 Architecture docs (Markdown)
+docs/                          Single-page HTML guide (served by GitHub Pages)
+.github/workflows/             CI: build and test on pull requests and pushes to main
 ```
 
 ## Documentation
 
 See [`Documentation/README.md`](Documentation/README.md) for the full breakdown:
 system overview, domain model, API reference, ingestion pipeline, RAG query pipeline,
-persistence/infra, design decisions (pros/cons per choice), and the frontend. Or open
-[`Documentation/index.html`](Documentation/index.html) for a single navigable page
+persistence/infra, design decisions (pros/cons per choice), the frontend, and testing. Or open
+[`docs/index.html`](docs/index.html) for a single navigable page
 covering all of it.

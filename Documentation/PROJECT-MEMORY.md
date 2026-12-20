@@ -50,9 +50,9 @@ them would break the next `shadcn add`.
 
 **How to apply:** everywhere else, keep components and hooks/helpers in separate files.
 
-## Backend tests: xUnit, pure logic only
+## Backend tests: xUnit v3, pure logic only
 
-`src/Backend/Document-Rag.Tests` (xUnit, in `Document-Rag.slnx`) covers `MarkdownBlockParser`,
+`src/Backend/Document-Rag.Tests` (xUnit v3 on Microsoft Testing Platform, enabled by the root `global.json`; in `Document-Rag.slnx`) covers `MarkdownBlockParser`,
 `ChunkPacker`/`ChunkingService`, and `PromptBuilder`/`TurnContext`. Run `dotnet test
 src/Backend/Document-Rag.Tests`. Fixtures use `Options.Create(new RagOptions{...})` and
 `NullLogger`; no mocking library.

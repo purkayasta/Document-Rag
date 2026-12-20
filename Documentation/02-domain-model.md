@@ -1,18 +1,22 @@
 # Domain Model
 
-All entities inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-stamped in
+Entities live in `Document-Rag.Services/Infrastructure/Entities/`. All inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-stamped in
 `AppDbContext.SaveChanges`/`SaveChangesAsync`, `CreatedAt` never overwritten on update;
 both also default to `now()` at the database level).
 
 ## Entities
 
 - **Document** — `FileName`, `StoredPath`, `ContentHash` (SHA-256, unique — dedup key),
-  `MarkdownContent` (converted text), `Tags` (`List<string>`, stored `jsonb`),
-  `TagsEmbedding` (`vector(768)?`, nullable centroid used for coarse pre-filtering),
-  `Status` (`DocumentStatus`, stored as a string), `Error` (`string?`), `ProcessedAt`
-  (`DateTime?`).
-- **DocumentChunk** — `DocumentId` FK, `ChunkIndex`, `Content`, `Embedding` (`vector(768)`,
-  non-null — every chunk always has an embedding by the time it's persisted).
+  `MarkdownContent` (converted text), `Summary` (2–3 sentences, nullable) and `Facts` (up to
+  20 short statements, one per line, nullable) — both written by document enrichment and
+  empty when enrichment failed — `Status` (`DocumentStatus`, stored as a string), `Error`
+  (`string?`), `ProcessedAt` (`DateTime?`).
+- **DocumentChunk** — `DocumentId` FK, `ChunkIndex`, `HeadingPath` (the section the chunk
+  sits under, e.g. `Experience > Acme`; null when the document has no headings or fits in one
+  chunk), `Content` (the raw chunk text — the *embedded* text additionally carries the file
+  name, summary and heading path, see [04-ingestion-pipeline.md](04-ingestion-pipeline.md)),
+  `Embedding` (`vector(1536)`, non-null — every chunk always has an embedding by the time it's
+  persisted).
 - **DocumentStatus** enum — `Pending, Processing, Completed, Failed`.
 - **Session** — `Title` (default `"New Conversation"`, also a DB default). Replaced by an
   LLM-generated title via `SessionService.GenerateTitleAsync` (`POST /sessions/{id}/title`)
@@ -24,7 +28,7 @@ both also default to `now()` at the database level).
 - **MessageCitation** — `MessageId` FK, `DocumentId (long?)` (`SetNull` on document
   delete — a citation survives its source document being removed), `FileName`,
   `Relevance (double)` (`1 - cosine distance` of the closest matching chunk from that
-  document).
+  document; `0.5` for a document found only by keyword search, which has no distance).
 - **MessageRole** enum — `User, Assistant`, mapped to a **native Postgres enum**
   `rag.message_role` (not a string column).
 
@@ -43,8 +47,8 @@ erDiagram
         string StoredPath
         string ContentHash UK
         string MarkdownContent
-        jsonb Tags
-        vector768 TagsEmbedding "nullable"
+        string Summary "nullable"
+        string Facts "nullable, one per line"
         string Status
         string Error "nullable"
         datetime ProcessedAt "nullable"
@@ -53,8 +57,9 @@ erDiagram
         long Id PK
         long DocumentId FK
         int ChunkIndex
+        string HeadingPath "nullable"
         string Content
-        vector768 Embedding "NOT NULL"
+        vector1536 Embedding "NOT NULL"
     }
     Session {
         long Id PK
@@ -78,7 +83,7 @@ erDiagram
     }
 ```
 
-Note there is **no relationship between `Session` and `Document`** — RAG retrieval always
+Note there is **no relationship between `Session` and `Document`** — retrieval always
 searches across the entire document corpus per query; it is not scoped to a session or
 conversation. Every chat turn re-retrieves fresh context globally.
 
@@ -91,8 +96,12 @@ conversation. Every chat turn re-retrieves fresh context globally.
   `FK_MessageCitation_Message`, `FK_MessageCitation_Document`.
 - `Id` columns are `GENERATED ALWAYS AS IDENTITY` (identity-always, not identity-by-default
   — the app can never manually insert an explicit ID).
-- Two HNSW (`vector_cosine_ops`) indexes: `IX_Document_TagsEmbedding`,
-  `IX_DocumentChunk_Embedding`. See
+- One HNSW (`vector_cosine_ops`) index, `IX_DocumentChunk_Embedding`. See
   [07-design-decisions.md](07-design-decisions.md#hnsw-vs-ivfflat) for why HNSW.
+- Two GIN full-text indexes, created with raw SQL in the migration (EF has no
+  expression-index API for `to_tsvector`): `IX_DocumentChunk_Search` over `HeadingPath` +
+  `Content` and `IX_Document_Search` over `FileName` + `Summary` + `Facts`, both with the
+  `'english'` configuration. The expressions live in `FullTextSearch`, and the keyword queries
+  in `KeywordSearchService` must stay identical to them so Postgres can use the indexes.
 - Unique index `UX_Document_ContentHash` enforces content-hash dedup at the database
   level, not just in application code.

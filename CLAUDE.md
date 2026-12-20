@@ -27,18 +27,21 @@ dependency for inference, storage, or fonts/assets.
 
 ## Tech Stack
 
-**Backend** — `src/Backend/Document-Rag.slnx`, three .NET 10 projects:
+**Backend** — `src/Backend/Document-Rag.slnx`, three .NET 11 projects:
 - `Document-Rag.Api` — ASP.NET Core minimal API host (`:5240`), routing/DI wiring only
   (`Endpoints/`, `Dtos/`, `Middlewares/`, `Configurations/`).
-- `Document-Rag.Services` — class library; all business logic (ingestion, conversion,
-  chunking, tagging, vector search, prompt building, chat, sessions), EF Core
+- `Document-Rag.Services` — class library, organised by feature (`Chat/`, `Sessions/`,
+  `Documents/`, `Ingestion/`, `Retrieval/`, `Scan/`, `Health/`, `Ai/`); data-only records go
+  in `Models/`, EF entities in `Infrastructure/Entities/`. Holds all business logic (ingestion, conversion,
+  chunking, enrichment, vector search, prompt building, chat, sessions), EF Core
   `AppDbContext` + migrations, Serilog sink, background ingestion worker.
-- `Document-Rag.Tests` — xUnit unit tests for pure logic (chunking, prompt building); no DB, Docker or
+- `Document-Rag.Tests` — xUnit v3 (Microsoft Testing Platform, enabled by `global.json`) unit tests for pure logic (chunking, prompt building); no DB, Docker or
   Ollama. Run with `dotnet test src/Backend/Document-Rag.Tests`.
 - PostgreSQL 16 + pgvector (`docker-compose.yml`) — single datastore for relational data
   and vector similarity search. API self-migrates on startup via EF Core migrations.
 - Ollama on the host (`localhost:11434`) via `Microsoft.Extensions.AI` +
-  `Microsoft.Agents.AI` — embeddings (`nomic-embed-text`, 768-dim) and chat (`phi4-mini`).
+  `Microsoft.Agents.AI` — embeddings (`qwen3-embedding:4b`, 1536-dim) chat (`qwen3.5:9b-mlx`,
+  thinking off) and document summaries (`qwen3.5:4b-mlx`).
 - Document converters: PDF (PdfPig), DOCX (OpenXml), TXT, Markdown. Uploads capped at 15 MB.
 - No Redis, no message broker: session/message caching is in-process `IMemoryCache`,
   ingestion queue is an in-process `Channel<long>`.
@@ -77,11 +80,11 @@ the .NET solution):
 ## Conventions
 
 - **Seal by default:** every non-abstract C# class/record is `sealed`, except EF entities in
-  `Models/` and `AppDbContext`.
+  `Infrastructure/Entities/` and `AppDbContext`.
 - **Replaceable components:** embedding, vector search, prompt building, and the chat LLM
   stay behind separate interfaces so each can be swapped independently — never merge them.
 - **Keep `Document-Rag.Api.http` in sync** whenever an endpoint is added or changed.
-- **Microsoft Agent Framework 1.13:** conversation state uses `AgentSession` (older docs
+- **Microsoft Agent Framework 1.29:** conversation state uses `AgentSession` (older docs
   and samples say `AgentThread`).
 - **Frontend:** a file exports either components or non-component code (hooks, helpers),
   not both, so Fast Refresh keeps working. Async effects must be cancellable (ignore late
@@ -89,14 +92,17 @@ the .NET solution):
 - **Dependencies:** check for an existing package, platform feature, or small in-house
   helper before adding a new dependency; keep the frontend entry chunk lean and lazy-load
   heavy, page-specific libraries.
+- **NuGet versions are centralized** (Central Package Management): every version lives in
+  `src/Backend/Directory.Packages.props` as a `<PackageVersion>`; `.csproj` files use
+  `<PackageReference Include="…" />` with no `Version`.
 
 ## Documentation
 
 Detailed architecture analysis lives in `Documentation/` — start at
-`Documentation/README.md` for the index (`Documentation/index.html` is the single-page
+`Documentation/README.md` for the index (`docs/index.html` is the single-page
 visual version). Covers: system overview, domain model, API reference, ingestion
-pipeline, RAG query pipeline, persistence/infra, design decisions with pros/cons, and the
-frontend. `Documentation/PROJECT-MEMORY.md` holds working notes/conventions that aren't
+pipeline, RAG query pipeline (hybrid search + scan mode), persistence/infra, design decisions
+with pros/cons, the frontend, and testing. `Documentation/PROJECT-MEMORY.md` holds working notes/conventions that aren't
 obvious from the code alone — check it before assuming. Update the relevant docs in the
 same change as the code they describe.
 

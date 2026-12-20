@@ -2,6 +2,7 @@ namespace Document_Rag.Services.Logging;
 
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using Document_Rag.Services.Models.Logging;
 
 public sealed class LogBroadcaster
 {

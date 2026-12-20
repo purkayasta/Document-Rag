@@ -1,5 +1,6 @@
 using System.Text.Json;
-using Document_Rag.Services.Services.Exceptions;
+using Document_Rag.Services.Documents;
+using Document_Rag.Services.Ingestion.Converters;
 
 namespace Document_Rag.Api.Middlewares;
 
@@ -31,7 +32,7 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
 
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new { error = message }));
+            await context.Response.WriteAsync(JsonSerializer.Serialize(new { error = message }), context.RequestAborted);
         }
     }
 }

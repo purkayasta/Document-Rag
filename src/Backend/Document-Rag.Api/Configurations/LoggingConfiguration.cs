@@ -1,5 +1,5 @@
-using Document_Rag.Services.Logging;
 using Serilog;
+using Document_Rag.Services.Logging;
 
 namespace Document_Rag.Api.Configurations;
 

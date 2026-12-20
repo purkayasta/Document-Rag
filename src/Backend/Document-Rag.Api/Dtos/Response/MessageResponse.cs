@@ -1,4 +1,4 @@
-using Document_Rag.Services.Models;
+using Document_Rag.Services.Infrastructure.Entities;
 
 namespace Document_Rag.Api.Dtos.Response;
 

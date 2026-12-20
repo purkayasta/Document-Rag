@@ -1,7 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Document_Rag.Services.Ingestion.Chunking;
+using Document_Rag.Services.Models.Ingestion;
 using Document_Rag.Services.Options;
-using Document_Rag.Services.Services;
 
 namespace Document_Rag.Tests;
 
@@ -179,7 +180,7 @@ public sealed class ChunkPackerTests
             Options.Create(new RagOptions { MinChunkChars = 0, MaxChunkChars = 40 }),
             NullLogger<ChunkingService>.Instance);
 
-        var chunks = await service.ChunkAsync($"# A\n\n{new string('x', 30)}\n\n# B\n\n{new string('y', 30)}");
+        var chunks = await service.ChunkAsync($"# A\n\n{new string('x', 30)}\n\n# B\n\n{new string('y', 30)}", TestContext.Current.CancellationToken);
 
         Assert.Equal(["A", "B"], chunks.Select(c => c.HeadingPath));
     }
