@@ -31,6 +31,11 @@ public sealed class DocumentProcessingWorker(
                 else
                     metrics.RecordFailure();
             }
+            catch (Exception) when (stoppingToken.IsCancellationRequested)
+            {
+                logger.LogInformation("Stopping while processing document {DocumentId}; it resumes on the next start", documentId);
+                break;
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to process document {DocumentId}", documentId);
@@ -46,6 +51,7 @@ public sealed class DocumentProcessingWorker(
 
         var ids = await db.Documents
             .Where(d => d.Status == DocumentStatus.Pending || d.Status == DocumentStatus.Processing)
+            .OrderBy(d => d.Id)
             .Select(d => d.Id)
             .ToListAsync(stoppingToken);
 

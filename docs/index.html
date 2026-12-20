@@ -711,11 +711,11 @@ erDiagram
 flowchart TD
     A[Client uploads file] --> B["AcceptAsync (sync, on request thread)"]
     B --> B1[SHA-256 hash file]
-    B1 --> B2{"DocumentUploadPolicy.Decide"}
-    B2 -->|same hash exists| B3[409 Duplicate]
-    B2 -->|new, or same name + new hash| B4[Save bytes to disk]
+    B1 --> B2{"Same hash already stored?"}
+    B2 -->|yes| B3[409 Duplicate]
+    B2 -->|no| B4[Save bytes to disk]
     B4 --> B5[(Insert Document row<br/>Status = Pending)]
-    B5 -->|same name| B6[Delete the replaced document + file]
+    K -->|Completed with chunks| B6["Delete older documents<br/>with the same file name"]
     B5 --> C["Enqueue doc id<br/>DocumentQueue (Channel&lt;long&gt;)"]
     C --> D["DocumentProcessingWorker<br/>(BackgroundService, single reader)"]
     D --> E[ProcessAsync]
@@ -732,11 +732,10 @@ flowchart TD
       <h2>Accept step — synchronous, on the request thread</h2>
       <ol>
         <li>The endpoint handler rejects unsupported extensions and files over 15MB (<strong>400</strong>) before calling into the service, so unusable uploads never touch disk.</li>
-        <li>Hash the file (SHA-256), then load the existing documents that share the hash or the file name.</li>
-        <li><code>DocumentUploadPolicy.Decide(hash, fileName, existing)</code> — a pure function — returns one of three outcomes: <strong>Duplicate</strong> (same hash → <strong>409</strong> "This document is already indexed."), <strong>Replace</strong> (same file name, different content) or <strong>Create</strong>.</li>
+        <li>Hash the file (SHA-256).</li>
+        <li>If a stored document already has that hash, reject the upload (<strong>409</strong> "This document is already indexed.").</li>
         <li>Save the file to disk under <code>{hash}_{guid}_{sanitizedName}</code> (the GUID means a losing concurrent upload can never delete the winner's file).</li>
         <li>Insert the <code>Document</code> row as <code>Pending</code>. If two identical uploads race, the unique <code>ContentHash</code> index rejects the second: its stored file is removed and it also surfaces as a <strong>409</strong>; any other save failure also removes the file.</li>
-        <li>For <strong>Replace</strong>, the old document(s) and their files are deleted <em>after</em> the new row is saved, so a failed upload never loses the old copy. Chunks cascade.</li>
         <li>Return immediately with <strong>201</strong> (<code>{ id, fileName, status }</code>); the endpoint then enqueues the id.</li>
       </ol>
 
@@ -747,7 +746,8 @@ flowchart TD
         <li><strong>Chunk</strong> by the document's own structure (details below). Pure string processing, no model calls.</li>
         <li><strong>Enrich</strong> — one cheap pass that describes the whole document: a 2–3 sentence summary and up to 20 short facts (names, organisations, dates, quantities…). Nothing in the prompt is domain-specific.</li>
         <li><strong>Embed with context</strong> — each chunk is embedded as <code>Document: {file name}</code>, <code>Summary: {summary}</code>, <code>Section: {heading path}</code>, then the chunk text (preceded by <code>Ai:EmbeddingDocumentPrefix</code>), in batches of 5. The stored <code>Content</code> stays the raw chunk text, so citations and prompts stay clean.</li>
-        <li><strong>Finalize</strong> — save chunks and set <code>Status = Completed</code> (<code>ProcessedAt</code> set, <code>Error</code> cleared), or <code>Failed</code> with <code>Error</code> = the exception message if a required step threw.</li>
+        <li><strong>Finalize</strong> — save chunks and set <code>Status = Completed</code> (<code>ProcessedAt</code> set, <code>Error</code> cleared), or <code>Failed</code> with <code>Error</code> = the exception message if a required step threw. The failure is written with a direct <code>UPDATE</code>, so a save that failed is not repeated.</li>
+        <li><strong>Replace older versions</strong> — when the finished document has at least one chunk, older documents with the same file name are deleted in the same save that stores its chunks, then their files are removed. Until then, including when processing fails, the old version stays searchable.</li>
       </ol>
 
       <h2>Structure-aware chunking</h2>
@@ -771,7 +771,7 @@ flowchart TD
       <p><code>POST /documents/{id}/retry</code> re-triggers processing for a <code>Failed</code> document: resets <code>Status</code> to <code>Pending</code>, clears <code>Error</code>, and the endpoint re-enqueues it onto the same queue the initial upload uses. <strong>404</strong> if the document doesn't exist or isn't currently <code>Failed</code>. Because stale chunks are cleared first, a retry cleanly redoes the whole pipeline instead of appending to leftover state. There is no re-index endpoint: to rebuild a document under new settings, delete it and upload it again.</p>
 
       <h2>Crash recovery &amp; metrics</h2>
-      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. A <em>graceful</em> shutdown (Ctrl+C) in the middle of a document currently records it as <code>Failed</code>, so it has to be retried by hand. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>. Every step takes a <code>CancellationToken</code>, propagated from the originating HTTP request (accept) or the worker's own stopping token (processing).</p>
+      <p>On startup, any document still <code>Pending</code>/<code>Processing</code> from a previous run is re-enqueued — a crash mid-ingestion doesn't silently strand a document. The same applies to a <em>graceful</em> shutdown (Ctrl+C): the interrupted document stays <code>Processing</code> and is picked up on the next start. <code>IngestionMetrics</code> keeps a rolling window of the last 20 outcomes and logs an error if the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/LLM is broken," exposed via <code>GET /documents/stats</code>. Every step takes a <code>CancellationToken</code>, propagated from the originating HTTP request (accept) or the worker's own stopping token (processing).</p>
       <div class="callout warn"><strong>Limits:</strong> scanned PDFs and images are unsupported (no OCR); PDF layout detection is heuristic (one gutter, no complex tables); the enrichment model must return valid JSON to contribute anything.</div>
     </section>
 
@@ -934,7 +934,7 @@ flowchart TD
       <div class="table-wrap"><table>
         <thead><tr><th>Service</th><th>Image</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
+          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432 on localhost only, password from the git-ignored <code>.env</code>, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
         </tbody>
       </table></div>
       <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). The Postgres command sets <code>hnsw.ef_search=200</code> and <code>hnsw.iterative_scan=relaxed_order</code>: an HNSW scan otherwise returns at most 40 rows by default, which would silently cap the <code>TopK × 5</code> hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so re-pull the image if it was fetched earlier. Compose runs no API container and no reverse proxy (<code>Document-Rag.Api/Dockerfile</code> can build a .NET 11 Alpine image from <code>src/Backend</code>, copying <code>Directory.Packages.props</code> first for Central Package Management, but compose does not use it) — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
@@ -1067,8 +1067,8 @@ flowchart TD
 
       <div class="decision">
         <h3>Duplicates: reject identical content, silently replace the same name</h3>
-        <div class="chosen">CHOSEN → same hash is a 409; same file name with different content replaces the old document, saving the new one first</div>
-        <p>Re-uploading an edited file is the normal way to update a document, so it just works; re-uploading the same bytes is an error rather than wasted work. The decision is a pure function (<code>DocumentUploadPolicy</code>), and a unique index backs it up against concurrent uploads. There is no re-index endpoint: delete and re-upload to rebuild.</p>
+        <div class="chosen">CHOSEN → same hash is a 409; same file name with different content replaces the old document once the new one has been processed into at least one chunk</div>
+        <p>Re-uploading an edited file is the normal way to update a document, so it just works; re-uploading the same bytes is an error rather than wasted work, and a unique index backs that up against concurrent uploads. Deleting the old version only at the end means a new version that fails to process costs nothing; the price is that both are listed until then. There is no re-index endpoint: delete and re-upload to rebuild.</p>
       </div>
 
       <div class="decision">
@@ -1235,7 +1235,7 @@ flowchart TD
       <h2>What is deliberately not covered</h2>
       <ul>
         <li><strong>Anything that needs Postgres</strong> — vector and full-text queries, the unique-index race on concurrent uploads, replace-on-upload. An in-memory EF provider cannot run <code>tsvector</code> or pgvector operators and would give false confidence, so these need a run against the real database.</li>
-        <li>Document converters, <code>DocumentIngestionService</code>, <code>RetrievalService</code>, scan orchestration (<code>DocumentScanService</code>, verifier, classifier), the enricher and <code>ChatService</code>. Pure pieces among the untested code — <code>DocumentUploadPolicy</code>, <code>ReciprocalRankFusion</code>, <code>ChunkSelection</code>, <code>ScanResultBuilder</code>, <code>PdfLayout</code>, <code>TextWindower</code> — are the best next candidates.</li>
+        <li>Document converters, <code>DocumentIngestionService</code>, <code>RetrievalService</code>, scan orchestration (<code>DocumentScanService</code>, verifier, classifier), the enricher and <code>ChatService</code>. Pure pieces among the untested code — <code>ReciprocalRankFusion</code>, <code>ChunkSelection</code>, <code>ScanResultBuilder</code>, <code>PdfLayout</code>, <code>TextWindower</code> — are the best next candidates.</li>
         <li><strong>Retrieval quality</strong> — whether answers are good needs a sample document set and a fixed question list, not unit tests.</li>
       </ul>
       <div class="callout">Tests pass against what the code does today. A green run shows behaviour is pinned, not that the behaviour is right — for example, "overlap is carried only when the previous unit is short" is asserted because the code does it.</div>

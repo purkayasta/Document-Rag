@@ -130,11 +130,12 @@ document delays every later one, which is why each model call in ingestion has a
 ## Duplicates: reject identical content, silently replace the same name
 
 **Chosen:** same hash is a 409; same file name with different content replaces the old
-document, saving the new one first.
+document once the new one has been processed into at least one chunk.
 
 Re-uploading an edited file is the normal way to update a document, so it just works;
-re-uploading the same bytes is an error rather than wasted work. The decision is a pure
-function (`DocumentUploadPolicy`), and a unique index backs it up against concurrent uploads.
+re-uploading the same bytes is an error rather than wasted work, and a unique index backs that
+up against concurrent uploads. Deleting the old version only at the end means a new version
+that fails to process costs nothing; the price is that both are listed until then.
 There is no re-index endpoint: delete and re-upload to rebuild.
 
 ## Structure-aware chunking vs. fixed-size or sentence chunking

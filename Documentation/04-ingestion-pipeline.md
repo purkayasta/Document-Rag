@@ -8,11 +8,11 @@ of its document before it is embedded.
 flowchart TD
     A[Client uploads file] --> B["AcceptAsync (sync, on request thread)"]
     B --> B1[SHA-256 hash file]
-    B1 --> B2{"DocumentUploadPolicy.Decide"}
-    B2 -->|same hash exists| B3[409 Duplicate]
-    B2 -->|new, or same name + new hash| B4[Save bytes to disk]
+    B1 --> B2{"Same hash already stored?"}
+    B2 -->|yes| B3[409 Duplicate]
+    B2 -->|no| B4[Save bytes to disk]
     B4 --> B5[(Insert Document row<br/>Status = Pending)]
-    B5 -->|same name| B6[Delete the replaced document + file]
+    K -->|Completed with chunks| B6["Delete older documents<br/>with the same file name"]
     B5 --> C["Enqueue doc id<br/>DocumentQueue (Channel&lt;long&gt;)"]
     C --> D["DocumentProcessingWorker<br/>(BackgroundService, single reader)"]
     D --> E[ProcessAsync]
@@ -32,19 +32,15 @@ Runs synchronously on the upload request:
 1. The endpoint handler (`DocumentEndpoints.cs`) rejects unsupported extensions and files
    over 15MB (**400**) before calling into the service, so unusable uploads never reach the
    ingestion service or touch disk.
-2. `AcceptAsync` hashes the file (SHA-256), then loads the existing documents that share the
-   hash or the file name.
-3. `DocumentUploadPolicy.Decide(hash, fileName, existing)` — a pure function — returns one of
-   three outcomes: **Duplicate** (same hash → **409** "This document is already indexed."),
-   **Replace** (same file name, different content) or **Create**.
+2. `AcceptAsync` hashes the file (SHA-256).
+3. If a stored document already has that hash, the upload is rejected (**409** "This document
+   is already indexed.").
 4. Save the file to disk (`FileStorageService`, path = `{hash}_{guid}_{sanitizedName}`; the
    GUID means a losing concurrent upload can never delete the winner's file).
 5. Insert the `Document` row as `Pending`. If two identical uploads race, the unique
    `ContentHash` index rejects the second: its stored file is removed and it also surfaces as
    a **409**; any other save failure also removes the file.
-6. For **Replace**, the old document(s) and their files are deleted *after* the new row is
-   saved, so a failed upload never loses the old copy. Chunks cascade.
-7. Return immediately — the client gets a fast **201** (`{ id, fileName, status }`) without
+6. Return immediately — the client gets a fast **201** (`{ id, fileName, status }`) without
    waiting for conversion/chunking/enrichment/embedding; the endpoint then enqueues the id.
 
 ## Processing step (`DocumentProcessingWorker` + `ProcessAsync`)
@@ -78,7 +74,13 @@ duplicate chunks. Then:
   prompts stay clean.
 - **Finalize** — save the chunks and set `Status = Completed` (with `ProcessedAt` set,
   `Error` cleared), or `Failed` with `Error` = the exception message if any required step
-  threw. Each stage is logged (markdown length, chunk count, total elapsed ms).
+  threw. The failure is written with a direct `UPDATE`, so a save that failed is not repeated
+  and cannot leave the document in `Processing`. Each stage is logged (markdown length, chunk
+  count, total elapsed ms).
+- **Replace older versions** — when the finished document has at least one chunk, older
+  documents with the same file name are deleted in the same save that stores its chunks, then
+  their files are removed. Until then, including when processing fails, the old version stays
+  searchable.
 
 ### Structure-aware chunking (`ChunkingService`)
 
@@ -133,8 +135,9 @@ re-index endpoint: to rebuild a document under new settings, delete it and uploa
 
 - On startup, `DocumentProcessingWorker` re-enqueues any document still `Pending` or
   `Processing` from a previous run — a process crash mid-ingestion doesn't silently
-  strand a document. A *graceful* shutdown (Ctrl+C) in the middle of a document currently
-  cancels its processing and records it as `Failed`, so it has to be retried by hand.
+  strand a document. The same applies to a graceful shutdown (Ctrl+C): the interrupted
+  document stays `Processing` and is picked up on the next start. Documents are re-enqueued in
+  upload order.
 - `IngestionMetrics` keeps a rolling window of the last 20 outcomes and logs an error if
   the failure ratio hits ≥30% over at least 5 samples — a canary for "the converter/model
   is broken," not per-document alerting. Exposed via `GET /documents/stats`.

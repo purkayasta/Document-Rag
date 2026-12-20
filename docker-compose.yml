@@ -12,9 +12,11 @@ services:
     environment:
       POSTGRES_DB: document_rag
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      # Read from the git-ignored .env file (see .env.example); there is no default on purpose.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env - see .env.example}
     ports:
-      - "5432:5432"
+      # Localhost only: the database must not be reachable from the network.
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

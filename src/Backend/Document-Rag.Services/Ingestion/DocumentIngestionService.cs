@@ -9,7 +9,6 @@ using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Infrastructure.Entities;
 using Document_Rag.Services.Ingestion.Chunking;
 using Document_Rag.Services.Ingestion.Enrichment;
-using Document_Rag.Services.Models.Documents;
 
 namespace Document_Rag.Services.Ingestion;
 
@@ -39,13 +38,8 @@ public sealed class DocumentIngestionService(
 
         var hash = FileHasher.ComputeSha256(new MemoryStream(bytes));
 
-        var existing = await db.Documents
-            .Where(d => d.ContentHash == hash || d.FileName == fileName)
-            .Select(d => new ExistingDocument(d.Id, d.FileName, d.ContentHash))
-            .ToListAsync(cancellationToken);
-
-        var decision = DocumentUploadPolicy.Decide(hash, fileName, existing);
-        if (decision.Action == UploadAction.Duplicate)
+        // The same name with different content is a new version; ProcessAsync removes the older one once this one is searchable.
+        if (await db.Documents.AnyAsync(d => d.ContentHash == hash, cancellationToken))
             throw new DuplicateDocumentException("This document is already indexed.");
 
         var storedPath = await fileStorage.SaveAsync(bytes, fileName, hash, cancellationToken);
@@ -75,22 +69,8 @@ public sealed class DocumentIngestionService(
             throw;
         }
 
-        if (decision.Action == UploadAction.Replace)
-            await DeleteReplacedDocumentsAsync(decision.ReplacedIds, fileName, cancellationToken);
-
         logger.LogInformation("Accepted {FileName} as document {DocumentId}; queued for processing", fileName, document.Id);
         return document;
-    }
-
-    // Runs only after the new document is saved, so a failed upload never loses the old one.
-    private async Task DeleteReplacedDocumentsAsync(IReadOnlyList<long> ids, string fileName, CancellationToken cancellationToken)
-    {
-        var replaced = await db.Documents.Where(d => ids.Contains(d.Id)).ToListAsync(cancellationToken);
-        logger.LogInformation("Replacing {Count} existing document(s) named {FileName} with the new upload", replaced.Count, fileName);
-
-        db.Documents.RemoveRange(replaced);
-        await db.SaveChangesAsync(cancellationToken);
-        foreach (var old in replaced) fileStorage.Delete(old.StoredPath);
     }
 
     public async Task<bool> ProcessAsync(long documentId, CancellationToken cancellationToken = default)
@@ -107,6 +87,8 @@ public sealed class DocumentIngestionService(
 
         document.Status = DocumentStatus.Processing;
         await db.SaveChangesAsync(cancellationToken);
+
+        List<Document> superseded = [];
 
         try
         {
@@ -147,6 +129,12 @@ public sealed class DocumentIngestionService(
                 }
             }
 
+            // A version with no searchable text must not take the place of one that has some.
+            if (allChunks.Count > 0)
+                superseded = await GetOlderVersionsAsync(document, cancellationToken);
+
+            // One save, so the old versions disappear exactly when the new chunks appear.
+            db.Documents.RemoveRange(superseded);
             db.DocumentChunks.AddRange(allChunks);
             document.Status = DocumentStatus.Completed;
             document.ProcessedAt = DateTime.UtcNow;
@@ -155,17 +143,46 @@ public sealed class DocumentIngestionService(
 
             logger.LogInformation("Completed document {DocumentId} ({FileName}): {ChunkCount} chunks in {ElapsedMs:0} ms",
                 documentId, document.FileName, allChunks.Count, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
-            return true;
         }
-        catch (Exception ex)
+        // A shutdown is not a failure: the document stays Processing, so startup recovery picks it up again.
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Processing failed for document {DocumentId} ({FileName})", documentId, document.FileName);
-            document.Status = DocumentStatus.Failed;
-            document.Error = ex.Message;
-            document.ProcessedAt = DateTime.UtcNow;
-            await db.SaveChangesAsync(CancellationToken.None);
+            await MarkDocumentFailedAsync(documentId, ex.Message);
             return false;
         }
+
+        // Outside the try: the new version is already saved, so a file that cannot be deleted must not mark it Failed.
+        DeleteSupersededFiles(superseded);
+        return true;
+    }
+
+    private Task<List<Document>> GetOlderVersionsAsync(Document document, CancellationToken cancellationToken) =>
+        db.Documents
+            .Where(d => d.FileName == document.FileName && d.Id < document.Id)
+            .ToListAsync(cancellationToken);
+
+    private void DeleteSupersededFiles(List<Document> superseded)
+    {
+        foreach (var old in superseded)
+        {
+            logger.LogInformation("Replaced document {DocumentId} ({FileName}) with a newer upload", old.Id, old.FileName);
+            fileStorage.Delete(old.StoredPath);
+        }
+    }
+
+    // Updates the row directly: SaveChanges would resend the pending changes that may be what failed.
+    // Not cancellable, so a failure is still recorded while the app is stopping.
+    private Task MarkDocumentFailedAsync(long documentId, string error)
+    {
+        var now = DateTime.UtcNow;
+        return db.Documents
+            .Where(d => d.Id == documentId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(d => d.Status, DocumentStatus.Failed)
+                .SetProperty(d => d.Error, error)
+                .SetProperty(d => d.ProcessedAt, now)
+                .SetProperty(d => d.UpdatedAt, now));
     }
 
     private async Task<GeneratedEmbeddings<Embedding<float>>> EmbedBatchAsync(List<string> texts, CancellationToken cancellationToken)

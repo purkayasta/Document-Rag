@@ -93,7 +93,11 @@ ollama pull qwen3-embedding:4b
 ollama pull qwen3.5:9b-mlx
 ollama pull qwen3.5:4b-mlx
 
-# 2. Start Postgres (with pgvector)
+# 2. Choose a database password, give it to Docker and to the API, then start Postgres (with pgvector)
+cp .env.example .env    # then set POSTGRES_PASSWORD in .env
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" \
+  "Host=127.0.0.1;Database=document_rag;Username=postgres;Password=<your password>" \
+  --project src/Backend/Document-Rag.Api
 docker compose up -d
 
 # 3. Run the backend — applies EF Core migrations automatically on startup
@@ -112,6 +116,11 @@ and change the names in the settings files. `appsettings.Development.json` overr
 
 The schema is a single regenerated migration, so a database created by an earlier version does not
 upgrade in place. `docker compose down -v` deletes it, **including all documents and chats**.
+
+Postgres applies `POSTGRES_PASSWORD` only when it creates the database. To change the password of an
+existing one, keeping its data, start it and run
+`docker compose exec postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<your password>'"`.
+User secrets are read only in Development; elsewhere set `ConnectionStrings__DefaultConnection`.
 
 The frontend dev server (`http://localhost:5173`) proxies `/api/*` to the backend
 (`http://localhost:5240`). Open `http://localhost:5173`, upload a document, and start

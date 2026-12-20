@@ -49,7 +49,7 @@ the project for very few tests).
 - Document converters, `DocumentIngestionService`, `RetrievalService`, scan orchestration
   (`DocumentScanService`, verifier, classifier), the enricher, `ChatService`, the model
   provider adapter and the per-call time limits. Pure pieces among the untested code —
-  `DocumentUploadPolicy`, `ReciprocalRankFusion`, `ChunkSelection`, `ScanResultBuilder`,
+  `ReciprocalRankFusion`, `ChunkSelection`, `ScanResultBuilder`,
   `PdfLayout`, `TextWindower`, the JSON parsers — are the best next candidates.
 - Retrieval quality — whether answers are good needs a sample document set and a fixed
   question list, not unit tests.

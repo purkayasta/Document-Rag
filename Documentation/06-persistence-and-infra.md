@@ -44,13 +44,18 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     command: postgres -c hnsw.ef_search=200 -c hnsw.iterative_scan=relaxed_order
-    environment: {POSTGRES_DB: document_rag, POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres}
-    ports: ["5432:5432"]
+    environment: {POSTGRES_DB: document_rag, POSTGRES_USER: postgres, POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}}
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck: pg_isready -U postgres  (interval 10s, retries 10, start_period 10s)
 ```
 
-Only Postgres is containerized. The two `hnsw.*` settings matter: an HNSW scan otherwise
+Only Postgres is containerized. It listens on localhost only and has no default password:
+Compose reads `POSTGRES_PASSWORD` from the git-ignored `.env`, and the API gets the connection
+string with the password from .NET user secrets (see the README quick start). `appsettings.json`
+holds no password.
+
+The two `hnsw.*` settings matter: an HNSW scan otherwise
 returns at most 40 rows (`hnsw.ef_search` default), which would silently cap the `TopK × 5`
 hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so
 re-pull the image (`docker compose pull`) if it was fetched earlier.
