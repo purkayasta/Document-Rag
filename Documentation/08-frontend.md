@@ -41,7 +41,7 @@ backend (logs, health).
 | `npm run build` | `tsc -b && vite build` | Type-check, then production bundle to `dist/` |
 | `npm run lint` | `oxlint` | Lint |
 | `npm run preview` | `vite preview` | Serve the built bundle |
-| `npm test` | `node --test src/**/*.test.ts` | Node's built-in test runner (native TS type stripping, no test framework); currently `src/lib/matchPath.test.ts` |
+| `npm test` | `node --test src/**/*.test.ts` | Node's built-in test runner (native TS type stripping, no test framework); `src/lib/matchPath.test.ts` and `src/services/ChatEvent.test.ts` |
 
 ## Routes (`src/routes.ts`)
 

@@ -106,8 +106,8 @@ Both limits are `Rag:` config keys (`RagOptions`).
 
 ### Enrichment (`DocumentEnricher`)
 
-- Uses the keyed enrichment `IChatClient`: `Ai:EnrichmentModel`, or the chat model when that
-  is empty. Temperature 0, JSON reply `{ summary, facts[] }`. Nothing in the prompt is
+- Uses the keyed enrichment `IChatClient`: `Ai:EnrichmentModel` (`qwen3.5:4b-mlx` as shipped),
+  or the chat model when that is empty. Temperature 0, JSON reply `{ summary, facts[] }`. Nothing in the prompt is
   domain-specific.
 - Long documents are cut into windows of 8000 characters (at most 10 — text past 80,000
   characters is not summarised); each window is described separately, one extra call merges

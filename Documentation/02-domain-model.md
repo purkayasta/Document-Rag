@@ -1,6 +1,6 @@
 # Domain Model
 
-All entities inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-stamped in
+Entities live in `Document-Rag.Services/Infrastructure/Entities/`. All inherit `BaseEntity`: `Id (long)`, `CreatedAt`, `UpdatedAt` (auto-stamped in
 `AppDbContext.SaveChanges`/`SaveChangesAsync`, `CreatedAt` never overwritten on update;
 both also default to `now()` at the database level).
 

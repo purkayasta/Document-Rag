@@ -116,7 +116,7 @@ the local machine only.
 | Dependency | Role | Where it runs |
 |---|---|---|
 | PostgreSQL 16 + pgvector | Relational data, vector similarity search and full-text search, one datastore | Docker (`docker-compose.yml`) |
-| Model provider (Ollama today) | Embeddings (`qwen3-embedding:4b`, 1536-dim), chat (`qwen3.5:9b-mlx`) and enrichment (summaries/facts; the chat model unless `Ai:EnrichmentModel` is set). Context window `Ai:ContextWindowTokens` (8192) applied to every client; thinking is switched off for chat calls | Host machine, `localhost:11434` |
+| Model provider (Ollama today) | Embeddings (`qwen3-embedding:4b`, 1536-dim), chat (`qwen3.5:9b-mlx`) and enrichment (summaries/facts; `qwen3.5:4b-mlx` as shipped, the chat model when `Ai:EnrichmentModel` is empty). Context window `Ai:ContextWindowTokens` (8192) applied to every client; thinking is switched off for chat calls | Host machine, `localhost:11434` |
 | Local disk | Uploaded file storage (`FileStorage:UploadPath`) | API host filesystem |
 | React SPA | Chat/documents/logs/health UI | Vite dev server (or a static build), `localhost:5173` |
 

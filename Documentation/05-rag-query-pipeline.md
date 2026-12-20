@@ -184,8 +184,9 @@ stripped of quotes/markdown and trailing punctuation, capped at 100 chars, and s
 
 ## Configuration — `Rag:` and `Ai:`
 
-Values below are both the code defaults (`RagOptions`, `AiOptions`) and the shipped
-`appsettings.json` (`appsettings.Development.json` may override the models locally).
+Values below are those in the shipped `appsettings.json`; where the code default (`RagOptions`,
+`AiOptions`) differs, it is noted. `appsettings.Development.json` overrides them when the API runs
+in Development. Thinking is switched off for every chat call (`OllamaAiProvider`).
 
 | Key | Default | Effect |
 |---|---|---|

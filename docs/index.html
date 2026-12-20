@@ -404,6 +404,7 @@
         <span class="chip">PostgreSQL 16 + pgvector</span>
         <span class="chip">Ollama · qwen3-embedding:4b</span>
         <span class="chip">Ollama · qwen3.5:9b-mlx</span>
+        <span class="chip">Ollama · qwen3.5:4b-mlx</span>
         <span class="chip">Hybrid vector + keyword search</span>
         <span class="chip">Scan mode</span>
         <span class="chip">xUnit + node --test</span>
@@ -535,7 +536,7 @@ flowchart TD
         <thead><tr><th>Dependency</th><th>Role</th><th>Where it runs</th></tr></thead>
         <tbody>
           <tr><td>PostgreSQL 16 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
-          <tr><td>Model provider (Ollama today)</td><td>Embeddings (<code>qwen3-embedding:4b</code>, 1536-dim), chat (<code>qwen3.5:9b-mlx</code>) and enrichment (summaries/facts; the chat model unless <code>Ai:EnrichmentModel</code> is set). Context window <code>Ai:ContextWindowTokens</code> (8192) applied to every client; thinking is switched off for chat calls</td><td>Host machine, <code>localhost:11434</code></td></tr>
+          <tr><td>Model provider (Ollama today)</td><td>Embeddings (<code>qwen3-embedding:4b</code>, 1536-dim), chat (<code>qwen3.5:9b-mlx</code>) and enrichment (summaries/facts; <code>qwen3.5:4b-mlx</code> as shipped, the chat model when <code>Ai:EnrichmentModel</code> is empty). Context window <code>Ai:ContextWindowTokens</code> (8192) applied to every client; thinking is switched off for chat calls</td><td>Host machine, <code>localhost:11434</code></td></tr>
           <tr><td>Local disk</td><td>Uploaded file storage (<code>FileStorage:UploadPath</code>)</td><td>API host filesystem</td></tr>
           <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server (or a static build), <code>localhost:5173</code></td></tr>
         </tbody>
@@ -548,7 +549,7 @@ flowchart TD
     <section class="tab-panel" id="tab-domain">
       <span class="eyebrow">02 · Data</span>
       <h1>Domain Model</h1>
-      <p class="lede">All entities inherit <code>BaseEntity</code>: <code>Id (long)</code>, <code>CreatedAt</code>, <code>UpdatedAt</code>, auto-stamped in <code>AppDbContext.SaveChanges</code>/<code>SaveChangesAsync</code> (<code>CreatedAt</code> is never overwritten on update; both also default to <code>now()</code> at the database level).</p>
+      <p class="lede">Entities live in <code>Document-Rag.Services/Infrastructure/Entities/</code>. All inherit <code>BaseEntity</code>: <code>Id (long)</code>, <code>CreatedAt</code>, <code>UpdatedAt</code>, auto-stamped in <code>AppDbContext.SaveChanges</code>/<code>SaveChangesAsync</code> (<code>CreatedAt</code> is never overwritten on update; both also default to <code>now()</code> at the database level).</p>
 
       <div class="diagram"><div class="mermaid">
 erDiagram
@@ -761,7 +762,7 @@ flowchart TD
 
       <h2>Enrichment, in detail</h2>
       <ul>
-        <li>Uses the keyed enrichment <code>IChatClient</code>: <code>Ai:EnrichmentModel</code>, or the chat model when that is empty. Temperature 0, JSON reply <code>{ summary, facts[] }</code>.</li>
+        <li>Uses the keyed enrichment <code>IChatClient</code>: <code>Ai:EnrichmentModel</code> (<code>qwen3.5:4b-mlx</code> as shipped), or the chat model when that is empty. Temperature 0, JSON reply <code>{ summary, facts[] }</code>.</li>
         <li>Long documents are cut into windows of 8000 characters (at most 10 — text past 80,000 characters is not summarised); each window is described separately, one extra call merges the partial summaries, and facts are merged, de-duplicated case-insensitively and capped at 20.</li>
         <li><strong>It never fails the document.</strong> An invalid reply, timeout or model error produces an empty summary and no facts, a logged warning, and the document still completes. Retrieval works without enrichment; it is only a quality boost.</li>
       </ul>
@@ -890,7 +891,7 @@ flowchart TD
       <p>Titles are generated <strong>outside</strong> the chat stream: after a reply completes, the UI calls <code>POST /sessions/{id}/title</code> while the session still has its default title. <code>SessionService.GenerateTitleAsync</code> is a no-op unless the title still starts with <code>New Conversation</code> and the session has at least 4 messages. It sends the chat <code>IChatClient</code> (not the RAG agent) a short transcript — referenced document names, then each message truncated to 500 chars, capped at 3000 chars total — with instructions to reply with a 3–6 word title. The first line of the reply is stripped of quotes/markdown and trailing punctuation, capped at 100 chars, and saved via <code>RenameSessionAsync</code>; an empty result leaves the title unchanged.</p>
 
       <h2>Configuration — <code>Rag:</code> and <code>Ai:</code></h2>
-      <p>Values below are both the code defaults and the shipped <code>appsettings.json</code>.</p>
+      <p>Values below are those in the shipped <code>appsettings.json</code>. The code defaults differ for <code>TopK</code> (10), <code>MaxHistoryTokens</code> (3500) and <code>EnrichmentModel</code> (empty); the embedding prefixes are empty in code. <code>appsettings.Development.json</code> overrides these when the API runs in Development. Thinking is switched off for every chat call.</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Key</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>

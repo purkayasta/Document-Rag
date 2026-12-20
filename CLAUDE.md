@@ -33,14 +33,15 @@ dependency for inference, storage, or fonts/assets.
 - `Document-Rag.Services` — class library, organised by feature (`Chat/`, `Sessions/`,
   `Documents/`, `Ingestion/`, `Retrieval/`, `Scan/`, `Health/`, `Ai/`); data-only records go
   in `Models/`, EF entities in `Infrastructure/Entities/`. Holds all business logic (ingestion, conversion,
-  chunking, tagging, vector search, prompt building, chat, sessions), EF Core
+  chunking, enrichment, vector search, prompt building, chat, sessions), EF Core
   `AppDbContext` + migrations, Serilog sink, background ingestion worker.
-- `Document-Rag.Tests` — xUnit unit tests for pure logic (chunking, prompt building); no DB, Docker or
+- `Document-Rag.Tests` — xUnit v3 (Microsoft Testing Platform, enabled by `global.json`) unit tests for pure logic (chunking, prompt building); no DB, Docker or
   Ollama. Run with `dotnet test src/Backend/Document-Rag.Tests`.
 - PostgreSQL 16 + pgvector (`docker-compose.yml`) — single datastore for relational data
   and vector similarity search. API self-migrates on startup via EF Core migrations.
 - Ollama on the host (`localhost:11434`) via `Microsoft.Extensions.AI` +
-  `Microsoft.Agents.AI` — embeddings (`qwen3-embedding:4b`, 1536-dim) and chat (`qwen3.5:9b-mlx`).
+  `Microsoft.Agents.AI` — embeddings (`qwen3-embedding:4b`, 1536-dim) chat (`qwen3.5:9b-mlx`,
+  thinking off) and document summaries (`qwen3.5:4b-mlx`).
 - Document converters: PDF (PdfPig), DOCX (OpenXml), TXT, Markdown. Uploads capped at 15 MB.
 - No Redis, no message broker: session/message caching is in-process `IMemoryCache`,
   ingestion queue is an in-process `Channel<long>`.
