@@ -65,7 +65,7 @@ request arriving and the first token being emitted.
 
 | Verb | Route | Description |
 |---|---|---|
-| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and Ollama model availability (`GET /api/tags`) for both the embedding and chat models. Logs a warning when any check is degraded. |
+| GET | `/health` | Checks DB connectivity (`CanConnectAsync`) and Ollama model availability (`GET /api/tags`, via OllamaSharp's `ListLocalModelsAsync`) for both the embedding and chat models. Logs a warning when any check is degraded. |
 
 Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: {ok, name} }` — consumed directly by the frontend's `HealthPage` (one card per check).
 

@@ -27,7 +27,7 @@ dependency for inference, storage, or fonts/assets.
 
 ## Tech Stack
 
-**Backend** — `src/Backend/Document-Rag.slnx`, three .NET 10 projects:
+**Backend** — `src/Backend/Document-Rag.slnx`, three .NET 11 projects:
 - `Document-Rag.Api` — ASP.NET Core minimal API host (`:5240`), routing/DI wiring only
   (`Endpoints/`, `Dtos/`, `Middlewares/`, `Configurations/`).
 - `Document-Rag.Services` — class library; all business logic (ingestion, conversion,
@@ -81,7 +81,7 @@ the .NET solution):
 - **Replaceable components:** embedding, vector search, prompt building, and the chat LLM
   stay behind separate interfaces so each can be swapped independently — never merge them.
 - **Keep `Document-Rag.Api.http` in sync** whenever an endpoint is added or changed.
-- **Microsoft Agent Framework 1.13:** conversation state uses `AgentSession` (older docs
+- **Microsoft Agent Framework 1.29:** conversation state uses `AgentSession` (older docs
   and samples say `AgentThread`).
 - **Frontend:** a file exports either components or non-component code (hooks, helpers),
   not both, so Fast Refresh keeps working. Async effects must be cancellable (ignore late
@@ -89,6 +89,9 @@ the .NET solution):
 - **Dependencies:** check for an existing package, platform feature, or small in-house
   helper before adding a new dependency; keep the frontend entry chunk lean and lazy-load
   heavy, page-specific libraries.
+- **NuGet versions are centralized** (Central Package Management): every version lives in
+  `src/Backend/Directory.Packages.props` as a `<PackageVersion>`; `.csproj` files use
+  `<PackageReference Include="…" />` with no `Version`.
 
 ## Documentation
 

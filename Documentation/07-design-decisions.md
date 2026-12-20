@@ -141,7 +141,11 @@ SQL you'd write by hand).
 
 **Chosen:** embeddings and chat both go through `Microsoft.Extensions.AI`'s
 `IEmbeddingGenerator`/`IChatClient` interfaces, backed today only by
-`Microsoft.Extensions.AI.Ollama`.
+[OllamaSharp](https://github.com/awaescher/OllamaSharp), whose `OllamaApiClient` implements
+both interfaces. (The earlier `Microsoft.Extensions.AI.Ollama` preview package is deprecated
+by Microsoft in favour of OllamaSharp.) The adapter gives it an `IHttpClientFactory` client
+with an infinite timeout, because OllamaSharp's default 100 s `HttpClient` timeout can cut
+off long local generations; requests are bounded by cancellation tokens instead.
 
 Using the abstraction (rather than calling an `OllamaClient` directly everywhere) keeps
 provider swap-out plausible without touching call sites, even though no other provider is

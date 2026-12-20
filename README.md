@@ -1,7 +1,7 @@
 # Document-Rag
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white" alt=".NET 10" />
+  <img src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white" alt=".NET 11" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
   <img src="https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL + pgvector" />
   <img src="https://img.shields.io/badge/Ollama-local%20LLM-000000?logo=ollama&logoColor=white" alt="Ollama" />
@@ -70,14 +70,14 @@ Full design write-up, including the trade-offs behind each choice, lives in
 
 | Layer | Stack |
 |---|---|
-| Backend | .NET 10, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` (Ollama-backed), Serilog |
+| Backend | .NET 11, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` (Ollama-backed), Serilog |
 | Frontend | React 19, Vite 8 (React Compiler), TypeScript 7, Tailwind CSS v4, shadcn/ui, `react-markdown` + `rehype-highlight`, in-house router |
 | Data | PostgreSQL 16 + pgvector (HNSW cosine indexes) |
 | LLM/Embeddings | Ollama, local — `nomic-embed-text` (768-dim) + `phi4-mini` |
 
 ## Quick start
 
-**Prerequisites:** .NET 10 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
+**Prerequisites:** .NET 11 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
 and running.
 
 ```bash

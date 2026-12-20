@@ -392,7 +392,7 @@
       </div>
 
       <div class="chips">
-        <span class="chip">.NET 10</span>
+        <span class="chip">.NET 11</span>
         <span class="chip">ASP.NET Core Minimal APIs</span>
         <span class="chip">EF Core + Npgsql</span>
         <span class="chip">PostgreSQL 16 + pgvector</span>
@@ -1037,7 +1037,7 @@ flowchart TD
       <div class="decision">
         <h3>Model provider behind one adapter (IAiProvider), Ollama as the only implementation</h3>
         <div class="chosen">CHOSEN → IAiProvider creates the chat client and the embedding generator and lists models; OllamaAiProvider is the only class that knows the provider; Ai:Provider selects it</div>
-        <p>Swapping provider means writing one adapter class and changing one config key. The provider-specific context-window option (<code>num_ctx</code>) is applied inside the adapter to <em>every</em> client — chat, enrichment and embedding — instead of reaching only the chat agent. App code, config keys and error text say "AI", not "Ollama". <code>ChatService</code> depends on <code>IRetrievalService</code>, <code>IDocumentScanService</code>, <code>IPromptBuilder</code>, <code>ISessionService</code> and the <code>AIAgent</code>, so retrieval, prompt wording, storage and the LLM stay independently replaceable. The hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> column; changing the embedding model means regenerating the schema and re-uploading documents. The Ollama .NET client package is a preview version; the adapter keeps replacing it cheap.</p>
+        <p>Swapping provider means writing one adapter class and changing one config key. Today the adapter uses <code>OllamaSharp</code> (its <code>OllamaApiClient</code> is both the chat client and the embedding generator; it replaced the deprecated <code>Microsoft.Extensions.AI.Ollama</code> preview), on an <code>IHttpClientFactory</code> client with an infinite timeout so long local generations aren't cut off at 100 s. The provider-specific context-window option (<code>num_ctx</code>) is applied inside the adapter to <em>every</em> client — chat, enrichment and embedding — instead of reaching only the chat agent. App code, config keys and error text say "AI", not "Ollama". <code>ChatService</code> depends on <code>IRetrievalService</code>, <code>IDocumentScanService</code>, <code>IPromptBuilder</code>, <code>ISessionService</code> and the <code>AIAgent</code>, so retrieval, prompt wording, storage and the LLM stay independently replaceable. The hard constraint isn't the client abstraction — it's that the embedding dimensionality (768, from <code>nomic-embed-text</code>) is baked into the <code>vector(768)</code> column; changing the embedding model means regenerating the schema and re-uploading documents. The Ollama .NET client package is a preview version; the adapter keeps replacing it cheap.</p>
       </div>
 
       <div class="decision">

@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Packages.props" />
+  </Folder>
   <Project Path="Document-Rag.Api/Document-Rag.Api.csproj" />
   <Project Path="Document-Rag.Services/Document-Rag.Services.csproj" />
   <Project Path="Document-Rag.Tests/Document-Rag.Tests.csproj" />

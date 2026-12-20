@@ -21,7 +21,7 @@ sequenceDiagram
     participant U as Client (SSE)
     participant CS as ChatService
     participant SS as SessionService
-    participant EG as OllamaEmbeddingGenerator
+    participant EG as IEmbeddingGenerator (OllamaSharp)
     participant VS as VectorSearchService
     participant PG as Postgres + pgvector
     participant PB as PromptBuilder
