@@ -14,23 +14,24 @@ public static class LogEndpoints
             response.Headers.CacheControl = "no-cache";
             response.Headers.Connection = "keep-alive";
 
-            foreach (var entry in broadcaster.Recent())
-                await WriteEvent(response, entry);
-            await response.Body.FlushAsync();
-
-            var (reader, subscription) = broadcaster.Subscribe();
-            using (subscription)
+            var cancellationToken = ctx.RequestAborted;
+            try
             {
-                try
+                foreach (var entry in broadcaster.Recent())
+                    await WriteEvent(response, entry, cancellationToken);
+                await response.Body.FlushAsync(cancellationToken);
+
+                var (reader, subscription) = broadcaster.Subscribe();
+                using (subscription)
                 {
-                    await foreach (var entry in reader.ReadAllAsync(ctx.RequestAborted))
+                    await foreach (var entry in reader.ReadAllAsync(cancellationToken))
                     {
-                        await WriteEvent(response, entry);
-                        await response.Body.FlushAsync();
+                        await WriteEvent(response, entry, cancellationToken);
+                        await response.Body.FlushAsync(cancellationToken);
                     }
                 }
-                catch (OperationCanceledException) { }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
             return Results.Empty;
         });
 
@@ -41,6 +42,6 @@ public static class LogEndpoints
         });
     }
 
-    private static Task WriteEvent(HttpResponse response, LogEntry entry) =>
-        response.WriteAsync($"data: {JsonSerializer.Serialize(entry, JsonSerializerOptions.Web)}\n\n");
+    private static Task WriteEvent(HttpResponse response, LogEntry entry, CancellationToken cancellationToken) =>
+        response.WriteAsync($"data: {JsonSerializer.Serialize(entry, JsonSerializerOptions.Web)}\n\n", cancellationToken);
 }

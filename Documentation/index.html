@@ -832,7 +832,7 @@ sequenceDiagram
         <li><strong>Two signals.</strong> Vector search finds chunks that <em>mean</em> the same thing; keyword search finds chunks containing the question's <em>words</em> (names, codes, numbers that embeddings blur). Each returns <code>TopK × 5</code> ranked candidates.</li>
         <li><strong>Reciprocal Rank Fusion.</strong> A chunk's score is the sum of <code>1 / (60 + rank)</code> over the lists it appears in, so a chunk found by both rises to the top and no score scales need reconciling. A chunk seen by both keeps its smaller vector distance and its keyword-hit flag.</li>
         <li><strong>Relevance floor.</strong> A chunk is kept if its vector distance is ≤ <code>RelevanceThreshold</code> <em>or</em> keyword search found it. Nothing hard-filters documents out beforehand.</li>
-        <li><strong>Per-document cap.</strong> At most <code>MaxChunksPerDocument</code> (3) chunks per document, then the first <code>TopK</code> (10) overall — so one long document cannot crowd out all the others.</li>
+        <li><strong>Per-document cap.</strong> At most <code>MaxChunksPerDocument</code> (3) chunks per document, then the first <code>TopK</code> (8) overall — so one long document cannot crowd out all the others.</li>
         <li><strong>Nothing left</strong> → the no-context short-circuit below.</li>
       </ul>
       <div class="callout warn">
@@ -853,7 +853,7 @@ sequenceDiagram
       <p>Once streaming finishes, <code>TurnContext.ToCitations()</code> groups the chunks by <code>(DocumentId, FileName)</code> and turns each group into a citation — <code>Relevance = 1 - min(Distance)</code> across that document's chunks (0.5 when only keyword hits), sorted descending. Citations persist as <code>MessageCitation</code> rows (<code>SetNull</code> if the source document is later deleted) and are returned in both the SSE <code>done</code> event and <code>GET /sessions/{id}/messages</code>. Token usage is tracked across both query-time model calls — <code>SearchTokens</code> (question embedding), <code>PromptTokens</code>/<code>CompletionTokens</code> (chat completion) — all nullable depending on what the provider reports.</p>
 
       <h2>Scan mode — aggregate questions</h2>
-      <p>"How many candidates know Java?" cannot be answered from the top 10 chunks, and one model call per document would take far too long. Scan mode (a Search / Scan toggle in the chat input) bounds the model cost. <code>DocumentScanService</code> runs four steps:</p>
+      <p>"How many candidates know Java?" cannot be answered from the top 8 chunks, and one model call per document would take far too long. Scan mode (a Search / Scan toggle in the chat input) bounds the model cost. <code>DocumentScanService</code> runs four steps:</p>
       <div class="diagram"><div class="mermaid">
 flowchart TD
     Q[Question, mode = scan] --> S1["1. Exhaustive search, no LLM<br/>vector + keyword chunk hits (ceiling 2000)<br/>+ document-level match on name, summary, facts"]
@@ -888,17 +888,17 @@ flowchart TD
       <div class="table-wrap"><table>
         <thead><tr><th>Key</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>Rag:TopK</code></td><td class="mono">10</td><td>Chunks passed to the model (candidates per search are <code>TopK × 5</code>)</td></tr>
+          <tr><td><code>Rag:TopK</code></td><td class="mono">8</td><td>Chunks passed to the model (candidates per search are <code>TopK × 5</code>)</td></tr>
           <tr><td><code>Rag:RelevanceThreshold</code></td><td class="mono">0.5</td><td>Cosine-distance ceiling for a vector hit to count as relevant (keyword hits always pass)</td></tr>
           <tr><td><code>Rag:MaxChunksPerDocument</code></td><td class="mono">3</td><td>Cap per document in search results, and snippets per document in scan</td></tr>
           <tr><td><code>Rag:MinChunkChars</code> / <code>MaxChunkChars</code></td><td class="mono">300 / 2500</td><td>Chunk size bounds (ingestion)</td></tr>
           <tr><td><code>Rag:VerifyMaxDocuments</code></td><td class="mono">30</td><td>Most documents a scan reads one by one</td></tr>
-          <tr><td><code>Rag:MaxHistoryTokens</code></td><td class="mono">3500</td><td>Rough (chars/4) budget for replayed conversation history</td></tr>
+          <tr><td><code>Rag:MaxHistoryTokens</code></td><td class="mono">1500</td><td>Rough (chars/4) budget for replayed conversation history</td></tr>
           <tr><td><code>Rag:ReservedAnswerTokens</code></td><td class="mono">1024</td><td>Default <code>MaxOutputTokens</code> on the agent's chat client</td></tr>
           <tr><td><code>Ai:Provider</code></td><td class="mono">ollama</td><td>Selects the <code>IAiProvider</code> adapter; unknown value fails at startup</td></tr>
           <tr><td><code>Ai:BaseUrl</code></td><td class="mono">http://localhost:11434</td><td>Provider endpoint</td></tr>
           <tr><td><code>Ai:ChatModel</code> / <code>EmbeddingModel</code></td><td class="mono">qwen3.5:9b-mlx / qwen3-embedding:4b</td><td>Chat and embedding models (the embedding model fixes the 1536-dim columns)</td></tr>
-          <tr><td><code>Ai:EnrichmentModel</code></td><td class="mono">(empty)</td><td>Model for summaries and facts; the chat model when empty</td></tr>
+          <tr><td><code>Ai:EnrichmentModel</code></td><td class="mono">qwen3.5:4b-mlx</td><td>Model for summaries and facts; the chat model when empty</td></tr>
           <tr><td><code>Ai:ContextWindowTokens</code></td><td class="mono">8192</td><td>Context window applied to chat, enrichment and embedding clients</td></tr>
           <tr><td><code>Ai:EmbeddingDocumentPrefix</code> / <code>EmbeddingQueryPrefix</code></td><td class="mono">empty / Instruct: … Query:</td><td>Task prefixes for the Qwen3 embedding model, which instructs queries only; leave empty for a model that uses none</td></tr>
         </tbody>
@@ -1204,6 +1204,8 @@ flowchart TD
           <tr><td><code>src/Frontend/document-rag-ui/src/**/*.test.ts</code></td><td>Node's built-in <code>node --test</code> (native TypeScript, no framework)</td><td><code>npm test</code></td></tr>
         </tbody>
       </table></div>
+      <p>The backend tests use xUnit v3 on Microsoft Testing Platform, which <code>global.json</code> in the repository root turns on for <code>dotnet test</code>.</p>
+      <p>GitHub Actions (<code>.github/workflows/ci.yml</code>) runs on every pull request and every push to <code>main</code>: backend build and tests, then frontend lint, tests and build in a separate job.</p>
 
       <h2>Backend suite</h2>
       <p>The Tests project references <code>Document-Rag.Services</code> only. Fixtures use <code>Options.Create(new RagOptions { … })</code> and <code>NullLogger</code>; there is no mocking library and no database. Test classes are <code>sealed</code>, like the production code.</p>

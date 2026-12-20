@@ -9,6 +9,10 @@ or a model provider.
 | `src/Backend/Document-Rag.Tests` | xUnit (in `Document-Rag.slnx`) | `dotnet test src/Backend/Document-Rag.Tests` — after `CleanAndRebuild.sh` |
 | `src/Frontend/document-rag-ui/src/**/*.test.ts` | Node's built-in `node --test` (native TypeScript, no framework) | `npm test` |
 
+The backend tests use xUnit v3 on Microsoft Testing Platform, which `global.json` in the repository root turns on for `dotnet test`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: backend build and tests, then frontend lint, tests and build in a separate job.
+
 ## Backend suite
 
 The Tests project references `Document-Rag.Services` only. Fixtures use

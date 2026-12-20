@@ -74,7 +74,7 @@ and a retry from the client doesn't duplicate the question.
 - **Relevance floor.** A chunk is kept if its vector distance is ≤ `RelevanceThreshold` *or*
   keyword search found it. Nothing hard-filters documents out beforehand.
 - **Per-document cap.** At most `MaxChunksPerDocument` (3) chunks per document, then the first
-  `TopK` (10) overall — so one long document cannot crowd out all the others.
+  `TopK` (8) overall — so one long document cannot crowd out all the others.
 - Nothing left → the no-context short-circuit.
 
 Cosine **distance**, not similarity, is what's stored and thresholded for vector hits: it
@@ -117,7 +117,7 @@ completion) — all nullable, since usage reporting depends on what the provider
 
 ## Scan mode — aggregate questions
 
-"How many candidates know Java?" cannot be answered from the top 10 chunks, and one model
+"How many candidates know Java?" cannot be answered from the top 8 chunks, and one model
 call per document would take far too long. Scan mode (a Search / Scan toggle in the chat
 input) bounds the model cost. `DocumentScanService` runs four steps:
 
@@ -189,17 +189,17 @@ Values below are both the code defaults (`RagOptions`, `AiOptions`) and the ship
 
 | Key | Default | Effect |
 |---|---|---|
-| `Rag:TopK` | 10 | Chunks passed to the model (candidates per search are `TopK × 5`) |
+| `Rag:TopK` | 8 (code default: 10) | Chunks passed to the model (candidates per search are `TopK × 5`) |
 | `Rag:RelevanceThreshold` | 0.5 | Cosine-distance ceiling for a vector hit to count as relevant (keyword hits always pass) |
 | `Rag:MaxChunksPerDocument` | 3 | Cap per document in search results, and snippets per document in scan |
 | `Rag:MinChunkChars` / `MaxChunkChars` | 300 / 2500 | Chunk size bounds (ingestion) |
 | `Rag:VerifyMaxDocuments` | 30 | Most documents a scan reads one by one |
-| `Rag:MaxHistoryTokens` | 3500 | Rough (chars/4) budget for replayed conversation history |
+| `Rag:MaxHistoryTokens` | 1500 (code default: 3500) | Rough (chars/4) budget for replayed conversation history |
 | `Rag:ReservedAnswerTokens` | 1024 | Default `MaxOutputTokens` on the agent's chat client |
 | `Ai:Provider` | `ollama` | Selects the `IAiProvider` adapter; an unknown value fails at startup |
 | `Ai:BaseUrl` | `http://localhost:11434` | Provider endpoint |
 | `Ai:ChatModel` / `EmbeddingModel` | `qwen3.5:9b-mlx` / `qwen3-embedding:4b` | Chat and embedding models (the embedding model fixes the 1536-dim column) |
-| `Ai:EnrichmentModel` | (empty) | Model for summaries and facts; the chat model when empty |
+| `Ai:EnrichmentModel` | `qwen3.5:4b-mlx` (code default: empty) | Model for summaries and facts; the chat model when empty |
 | `Ai:ContextWindowTokens` | 8192 | Context window (Ollama `num_ctx`) applied to chat, enrichment and embedding clients |
 | `Ai:EmbeddingDocumentPrefix` / `EmbeddingQueryPrefix` | empty / `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:` | Task prefixes for the Qwen3 embedding model, which instructs queries only (code default: both empty); leave empty for a model that uses none |
 
