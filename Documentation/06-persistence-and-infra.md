@@ -111,15 +111,10 @@ its own buffer and subscriber set — it does not aggregate logs across multiple
 the way Seq/ELK/Loki would. Acceptable for a single-user local app; would need to be
 replaced by a shared log sink before running more than one instance.
 
-## Caching
+## No session cache
 
-`ISessionCache` (`SessionCacheService`) wraps `IMemoryCache` and caches two things per
-session: the `Session` entity itself (`session:{id}`) and its message list
-(`messages:{id}`), via `GetOrLoadSessionAsync`/`GetOrLoadMessagesAsync`/`SetSession`/
-`Invalidate`, with a 1-day expiry (sliding for loaded entries). Mutating `SessionService`
-operations keep it in sync: create/rename (and title generation, which renames) overwrite
-`session:{id}`; add-message appends to the cached message list and refreshes the session
-entry; delete invalidates both keys. This is a simple in-process cache — no Redis,
-no distributed cache. See
-[07-design-decisions.md](07-design-decisions.md#in-process-caching-vs-redis) for the
-trade-off.
+Sessions and messages are read straight from Postgres on every request. Adding a message
+writes the new message with its citations and the session's `UpdatedAt` in one save, and
+never rewrites earlier messages. A citation whose document no longer exists is saved without
+a `DocumentId`. See
+[07-design-decisions.md](07-design-decisions.md#no-session-cache) for the trade-off.

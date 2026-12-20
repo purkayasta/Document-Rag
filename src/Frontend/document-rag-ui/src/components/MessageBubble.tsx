@@ -38,10 +38,11 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             {message.citations != null && message.citations.length > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">Sources:</span>
-                {message.citations.map((citation) => (
-                  <Badge key={`${citation.documentId}-${citation.fileName}`} variant="outline" className="gap-1 text-[11px]">
+                {message.citations.map((citation, index) => (
+                  <Badge key={`${citation.documentId ?? index}-${citation.fileName}`} variant="outline" className="gap-1 text-[11px]">
                     <FileText />
                     {citation.fileName} · {Math.round(citation.relevance * 100)}%
+                    {citation.documentId === null && <span className="text-muted-foreground">(no longer available)</span>}
                   </Badge>
                 ))}
               </div>

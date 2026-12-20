@@ -128,7 +128,6 @@ clear error.
 `docker-compose.yml` only runs Postgres — the API self-migrates its schema on startup
 (EF Core, see [06-persistence-and-infra.md](06-persistence-and-infra.md#migrations)) and
 is run directly (`dotnet run`), not containerized end-to-end. No Redis, no external
-vector DB, no message broker — session/message caching is in-process `IMemoryCache`
-(`ISessionCache`), and the ingestion queue is an in-process `Channel<long>`. This is a
+vector DB, no message broker, no session cache — and the ingestion queue is an in-process `Channel<long>`. This is a
 single-instance app; see [07-design-decisions.md](07-design-decisions.md) for the scaling
 trade-off this implies.

@@ -542,7 +542,7 @@ flowchart TD
         </tbody>
       </table></div>
       <p>The model provider is hidden behind <code>IAiProvider</code> (create a chat client, create an embedding generator, list available models). <code>OllamaAiProvider</code> is the only class that knows it is Ollama; <code>Ai:Provider</code> selects the adapter at startup and an unknown value fails fast with a clear error. Swapping provider means writing one adapter class and changing that config key.</p>
-      <p><code>docker-compose.yml</code> only runs Postgres — the API self-migrates its schema on startup and runs directly (<code>dotnet run</code>), not containerized end-to-end. No Redis, no external vector DB, no message broker: session caching is in-process <code>IMemoryCache</code>, and the ingestion queue is an in-process <code>Channel&lt;long&gt;</code>. This is a single-instance app — see <strong>07 · Design Decisions</strong> for the scaling trade-off.</p>
+      <p><code>docker-compose.yml</code> only runs Postgres — the API self-migrates its schema on startup and runs directly (<code>dotnet run</code>), not containerized end-to-end. No Redis, no external vector DB, no message broker, no session cache, and the ingestion queue is an in-process <code>Channel&lt;long&gt;</code>. This is a single-instance app — see <strong>07 · Design Decisions</strong> for the scaling trade-off.</p>
     </section>
 
     <!-- ============ 02 DOMAIN MODEL ============ -->
@@ -794,7 +794,7 @@ flowchart TD
           <tr><td><code>TurnContext</code></td><td>Rendered context text + chunks; <code>ToCitations()</code> groups them into per-document citations</td></tr>
           <tr><td><code>AIAgent</code> (singleton)</td><td><code>Microsoft.Agents.AI</code> agent over the provider's chat client, built once in <code>ServiceCollectionExtensions</code> with the static instructions and <code>MaxOutputTokens</code></td></tr>
           <tr><td><code>DocumentScanService</code> (<code>IDocumentScanService</code>)</td><td>Scan-mode orchestration, with <code>ScanCandidateGrouper</code>, <code>ScanQuestionClassifier</code>, <code>ScanVerifier</code> and <code>ScanResultBuilder</code></td></tr>
-          <tr><td><code>SessionService</code> / <code>ISessionCache</code></td><td>Persists messages, caches the session entity and its per-session message list; also generates session titles</td></tr>
+          <tr><td><code>SessionService</code></td><td>Reads and persists sessions and messages; also generates session titles</td></tr>
         </tbody>
       </table></div>
 
@@ -810,7 +810,7 @@ sequenceDiagram
     participant AI as AIAgent (Microsoft.Agents.AI)
 
     U->>CS: POST /sessions/{id}/messages { content, mode: search }
-    CS->>SS: GetMessagesAsync (cached prior messages)
+    CS->>SS: GetMessagesAsync (prior messages)
     CS->>RS: RetrieveAsync(question)
     RS->>RS: embed question (query prefix)
     RS->>PG: vector search (top K x 5 candidates)
@@ -832,7 +832,7 @@ sequenceDiagram
         CS-->>U: done event with citations[], token counts
     end
       </div></div>
-      <p>The user's question is written to the database <strong>only once the turn succeeds</strong> (together with the answer, or with the canned no-context reply). A failed or cancelled stream leaves nothing behind — the endpoint emits an SSE <code>error</code> event (or just stops on disconnect), and a retry from the client doesn't duplicate the question.</p>
+      <p>The user's question is written to the database <strong>only once the turn succeeds</strong> (together with the answer, or with the canned no-context reply). A failed or cancelled stream leaves nothing behind — the endpoint emits an SSE <code>error</code> event (or just stops on disconnect), and a retry from the client doesn't duplicate the question. An answer that cites a document which has since been deleted or replaced stays in the transcript, but is left out, with its question, of the history sent to the model.</p>
 
       <h2>Hybrid retrieval</h2>
       <ul>
@@ -882,7 +882,7 @@ flowchart TD
       <h2>Why this matters architecturally</h2>
       <ul>
         <li><strong>The "no context" path never calls the LLM.</strong> Enforced in code, not just requested via the system prompt — the model is architecturally incapable of hallucinating an answer when retrieval comes up empty.</li>
-        <li><strong>Conversation history lives only in the <code>Messages</code> table.</strong> No persisted agent/thread object — every turn creates a fresh agent session and replays a character-budget-trimmed slice of prior messages (read through the in-process session cache). Retrieved chunks are appended only to the current turn's prompt, never written back into history.</li>
+        <li><strong>Conversation history lives only in the <code>Messages</code> table.</strong> No persisted agent/thread object — every turn creates a fresh agent session and replays a character-budget-trimmed slice of prior messages. Retrieved chunks are appended only to the current turn's prompt, never written back into history.</li>
         <li><strong>Retrieval is global, not session-scoped.</strong> A question in any conversation searches the entire document corpus; sessions only group the transcript.</li>
         <li><strong>Each retrieval concern sits behind its own interface</strong> — embedding, vector search, keyword search, fusion, prompt building, scan, and the chat model — so each can be replaced independently.</li>
       </ul>
@@ -949,8 +949,8 @@ flowchart TD
       </ul>
       <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer and subscriber set — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
 
-      <h2>Caching</h2>
-      <p><code>ISessionCache</code> (<code>SessionCacheService</code>) wraps <code>IMemoryCache</code> and caches two things per session: the <code>Session</code> entity (<code>session:{id}</code>) and its message list (<code>messages:{id}</code>), via <code>GetOrLoadSessionAsync</code>/<code>GetOrLoadMessagesAsync</code>/<code>SetSession</code>/<code>Invalidate</code>, with a 1-day expiry (sliding for loaded entries). Mutating <code>SessionService</code> operations keep it in sync: create/rename (and title generation, which renames) overwrite <code>session:{id}</code>; add-message appends to the cached message list and refreshes the session entry; delete invalidates both keys. No Redis, no distributed cache.</p>
+      <h2>No session cache</h2>
+      <p>Sessions and messages are read straight from Postgres on every request. Adding a message writes the new message with its citations and the session's <code>UpdatedAt</code> in one save, and never rewrites earlier messages. A citation whose document no longer exists is saved without a <code>DocumentId</code>.</p>
     </section>
 
     <!-- ============ 07 DESIGN DECISIONS ============ -->
@@ -1008,7 +1008,7 @@ flowchart TD
         <div class="chosen">CHOSEN → ChatService writes the user question and the assistant answer together, after the stream completes (or with the canned reply on the no-context path)</div>
         <p>Alternative considered: persist the question as soon as the request arrives (the previous behaviour).</p>
         <div class="tradeoff-grid">
-          <div class="pro"><span class="label">Pros</span>A failed or cancelled reply leaves no orphaned question in the transcript, and a client retry doesn't store the question twice. History for the turn is a snapshot of the cached list taken before the turn, so the current question is never replayed to the model as history too.</div>
+          <div class="pro"><span class="label">Pros</span>A failed or cancelled reply leaves no orphaned question in the transcript, and a client retry doesn't store the question twice. History for the turn is read before the turn's messages are saved, so the current question is never replayed to the model as history too.</div>
           <div class="con"><span class="label">Cons</span>A server crash mid-stream loses the question entirely (nothing to recover or show). The question's <code>CreatedAt</code> is the time of the save, not of the request.</div>
         </div>
       </div>
@@ -1024,9 +1024,9 @@ flowchart TD
       </div>
 
       <div class="decision">
-        <h3>In-process caching vs. Redis</h3>
-        <div class="chosen">CHOSEN → IMemoryCache-backed ISessionCache, no distributed cache</div>
-        <p>For a single-instance, single-user local app, a distributed cache buys nothing but an extra moving part. If this app ever needs to run as more than one instance, this — along with the in-process log broadcaster and ingestion queue — is the first thing that would need to move to shared infrastructure.</p>
+        <h3>No session cache</h3>
+        <div class="chosen">CHOSEN → read sessions and messages from Postgres each time</div>
+        <p>For one user and a local database an in-memory session cache saved very little, and it held a second copy of the data that drifted from the database: a deleted document's id survived in cached citations and broke the next save. The price is a few extra queries per message.</p>
       </div>
 
       <div class="decision">

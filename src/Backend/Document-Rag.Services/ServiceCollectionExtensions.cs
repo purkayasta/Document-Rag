@@ -49,9 +49,6 @@ public static class ServiceCollectionExtensions
             .Build()
             .AsAIAgent(instructions: PromptBuilder.StaticInstructions));
 
-        services.AddMemoryCache();
-        services.AddSingleton<ISessionCache, SessionCacheService>();
-
         services.AddScoped<IChunkingService, ChunkingService>();
         services.AddScoped<DocumentConverterService>();
         services.AddScoped<IFileStorageService, FileStorageService>();

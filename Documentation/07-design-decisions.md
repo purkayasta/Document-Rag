@@ -101,16 +101,15 @@ previous behaviour).
 | Separate endpoint (chosen) | The chat stream only does RAG — no extra LLM call delaying the `done` event or failing the turn. Titles come from a real exchange (several messages, referenced document names) rather than the first question alone. Idempotent no-op once titled, so the client can call it freely. | One more round-trip and LLM call driven by the client; if the UI never calls it, the session keeps its default title. |
 | Inside the stream | No extra endpoint; works for any client automatically. | Couples chat latency and failure modes to a cosmetic feature; ChatService takes on session-management concerns. |
 
-## In-process caching vs. Redis
+## No session cache
 
-**Chosen:** `IMemoryCache`-backed `ISessionCache` (caches both the session entity and its
-message list), no distributed cache.
+**Chosen:** read sessions and messages from Postgres each time.
+**Alternative considered:** an `IMemoryCache` of each session and its message list (the
+previous design).
 
-For a single-instance, single-user local app, a distributed cache buys nothing but an
-extra moving part (a Redis container, a connection to manage, cache-invalidation-across-
-instances concerns that don't apply). If this app ever needs to run as more than one
-instance, this — along with the in-process log broadcaster and the in-process ingestion
-queue — is the first thing that would need to move to shared infrastructure.
+For one user and a local database the cache saved very little, and it held a second copy of
+the data that drifted from the database: a deleted document's id survived in cached
+citations and broke the next save. The price is a few extra queries per message.
 
 ## Ingestion: sync accept + async background processing vs. fully synchronous upload
 

@@ -43,8 +43,8 @@ dependency for inference, storage, or fonts/assets.
   `Microsoft.Agents.AI` — embeddings (`qwen3-embedding:4b`, 1536-dim) chat (`qwen3.5:9b-mlx`,
   thinking off) and document summaries (`qwen3.5:4b-mlx`).
 - Document converters: PDF (PdfPig), DOCX (OpenXml), TXT, Markdown. Uploads capped at 15 MB.
-- No Redis, no message broker: session/message caching is in-process `IMemoryCache`,
-  ingestion queue is an in-process `Channel<long>`.
+- No Redis, no message broker, no session cache: sessions and messages are read straight from
+  Postgres, and the ingestion queue is an in-process `Channel<long>`.
 
 **Frontend** — `src/Frontend/document-rag-ui`, separate Vite/React project (not part of
 the .NET solution):

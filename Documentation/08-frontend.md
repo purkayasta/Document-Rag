@@ -119,7 +119,8 @@ never shows another session's messages or leaks its tokens. `ChatPage` keys
    "Jump to latest" button.
 3. `onDone` replaces the placeholder's local ID with the real server `messageId` and
    attaches `citations`, `promptTokens`/`completionTokens`/`searchTokens`. `MessageBubble`
-   renders citations as source badges (filename + relevance %) below the answer, and a
+   renders citations as source badges (filename + relevance %, marked "no longer available" once
+   the document is deleted or replaced) below the answer, and a
    combined token-usage footer.
 4. On failure the optimistic pair is removed, a toast is shown, and `ChatPage` shows a
    "Message failed to send" banner with a Retry button (`retryLastMessage`).
