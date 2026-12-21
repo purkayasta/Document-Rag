@@ -144,8 +144,9 @@ public sealed class DocumentIngestionService(
             logger.LogInformation("Completed document {DocumentId} ({FileName}): {ChunkCount} chunks in {ElapsedMs:0} ms",
                 documentId, document.FileName, allChunks.Count, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         }
-        // A shutdown is not a failure: the document stays Processing, so startup recovery picks it up again.
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        // A shutdown cancellation is not a failure: the document stays Processing, so startup recovery picks it up again.
+        // Any other exception is a real failure, even if shutdown has started.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(ex, "Processing failed for document {DocumentId} ({FileName})", documentId, document.FileName);
             await MarkDocumentFailedAsync(documentId, ex.Message);
