@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Infrastructure.Entities;
 using Document_Rag.Services.Models;
@@ -191,7 +192,17 @@ public sealed class SessionService(AppDbContext db, IChatClient chatClient, ILog
         if (session is not null) session.UpdatedAt = DateTime.UtcNow;
 
         db.Messages.Add(message);
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation }
+                                           && message.Citations.Any(c => c.DocumentId is not null))
+        {
+            // A cited document was deleted or replaced after BuildCitationsAsync looked: drop the dead links and save again.
+            if (!await DropMissingDocumentLinksAsync(message.Citations, cancellationToken)) throw;
+            await db.SaveChangesAsync(cancellationToken);
+        }
 
         return message;
     }
@@ -202,11 +213,7 @@ public sealed class SessionService(AppDbContext db, IChatClient chatClient, ILog
     // A document can be deleted or replaced while its answer is being generated: keep the file name, drop the dead link.
     private async Task<List<MessageCitation>> BuildCitationsAsync(IReadOnlyList<CitationInput> citations, CancellationToken cancellationToken)
     {
-        var citedIds = citations.Select(c => c.DocumentId).ToList();
-        var existingIds = await db.Documents
-            .Where(d => citedIds.Contains((long?)d.Id))
-            .Select(d => (long?)d.Id)
-            .ToListAsync(cancellationToken);
+        var existingIds = await GetExistingDocumentIdsAsync(citations.Select(c => c.DocumentId), cancellationToken);
 
         return [.. citations.Select(c => new MessageCitation
         {
@@ -214,6 +221,32 @@ public sealed class SessionService(AppDbContext db, IChatClient chatClient, ILog
             FileName = c.FileName,
             Relevance = c.Relevance
         })];
+    }
+
+    // Returns true when at least one link pointed at a document that no longer exists and was cleared.
+    private async Task<bool> DropMissingDocumentLinksAsync(IEnumerable<MessageCitation> citations, CancellationToken cancellationToken)
+    {
+        var linked = citations.Where(c => c.DocumentId is not null).ToList();
+        var existingIds = await GetExistingDocumentIdsAsync(linked.Select(c => c.DocumentId), cancellationToken);
+
+        var dropped = false;
+        foreach (var citation in linked.Where(c => !existingIds.Contains(c.DocumentId)))
+        {
+            citation.DocumentId = null;
+            dropped = true;
+        }
+
+        return dropped;
+    }
+
+    private async Task<HashSet<long?>> GetExistingDocumentIdsAsync(IEnumerable<long?> documentIds, CancellationToken cancellationToken)
+    {
+        var ids = documentIds.ToList();
+        return [.. await db.Documents
+            .AsNoTracking()
+            .Where(d => ids.Contains((long?)d.Id))
+            .Select(d => (long?)d.Id)
+            .ToListAsync(cancellationToken)];
     }
 
     private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
