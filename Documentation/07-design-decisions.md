@@ -134,7 +134,9 @@ document once the new one has been processed into at least one chunk.
 Re-uploading an edited file is the normal way to update a document, so it just works;
 re-uploading the same bytes is an error rather than wasted work, and a unique index backs that
 up against concurrent uploads. Deleting the old version only at the end means a new version
-that fails to process costs nothing; the price is that both are listed until then.
+that fails to process costs nothing; the price is that both are listed until then. If the new
+version fails (for example the model provider is down), it stays listed as `Failed` under the
+same name while the old version keeps answering questions; delete the failed entry to clean up.
 There is no re-index endpoint: delete and re-upload to rebuild.
 
 ## Structure-aware chunking vs. fixed-size or sentence chunking
