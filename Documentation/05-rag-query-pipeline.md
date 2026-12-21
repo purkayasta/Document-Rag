@@ -62,9 +62,9 @@ with the answer, or with the canned no-context reply). A failed or cancelled str
 nothing behind — the endpoint emits an SSE `error` event (or just stops on disconnect),
 and a retry from the client doesn't duplicate the question.
 
-An answer that cites a document which has since been deleted or replaced stays in the
+An answer whose cited documents have all since been deleted or replaced stays in the
 transcript, but `PromptBuilder` leaves it, and its question, out of the history sent to the
-model.
+model. An answer that still cites at least one available document stays in the history.
 
 ### Hybrid retrieval
 

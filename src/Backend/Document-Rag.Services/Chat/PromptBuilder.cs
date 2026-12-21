@@ -96,13 +96,14 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         return conversation;
     }
 
-    // A citation loses its document id when the document is deleted or replaced; such an answer must not reach the model again.
+    // A citation loses its document id when the document is deleted or replaced. An answer whose sources are all gone
+    // must not reach the model again; one that still cites an available document keeps its place in the history.
     private static List<Message> WithoutUnavailableSources(IReadOnlyList<Message> messages)
     {
         var kept = new List<Message>(messages.Count);
         foreach (var message in messages)
         {
-            if (message.Role == MessageRole.Assistant && message.Citations.Any(c => c.DocumentId is null))
+            if (message.Role == MessageRole.Assistant && message.Citations.Count > 0 && message.Citations.All(c => c.DocumentId is null))
             {
                 if (kept is [.., { Role: MessageRole.User }]) kept.RemoveAt(kept.Count - 1);
                 continue;
