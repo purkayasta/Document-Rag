@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Agents.AI;
+using Npgsql;
 using Document_Rag.Services.Ai;
 using Document_Rag.Services.Chat;
 using Document_Rag.Services.Documents;
@@ -29,8 +30,9 @@ public static class ServiceCollectionExtensions
         services.Configure<FileStorageOptions>(configuration.GetSection("FileStorage"));
         services.Configure<RagOptions>(configuration.GetSection("Rag"));
 
+        var connectionString = GetValidatedConnectionString(configuration);
         services.AddDbContext<AppDbContext>(opt =>
-            opt.UseNpgsql(configuration.GetConnectionString("DefaultConnection"), AppDbContext.ConfigureProvider));
+            opt.UseNpgsql(connectionString, AppDbContext.ConfigureProvider));
 
         var aiOptions = configuration.GetSection("Ai").Get<AiOptions>() ?? new AiOptions();
         var ragOptions = configuration.GetSection("Rag").Get<RagOptions>() ?? new RagOptions();
@@ -85,6 +87,21 @@ public static class ServiceCollectionExtensions
     }
 
     // The only place a provider name is mapped to its adapter; supporting another provider means one new case here.
+    // The committed appsettings.json has no password (it comes from user secrets in Development),
+    // so fail at startup with an actionable message instead of a generic Npgsql auth error.
+    private static string GetValidatedConnectionString(IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString) || string.IsNullOrEmpty(new NpgsqlConnectionStringBuilder(connectionString).Password))
+        {
+            throw new InvalidOperationException(
+                "ConnectionStrings:DefaultConnection is missing or has no password. " +
+                "Set the ConnectionStrings__DefaultConnection environment variable (or user secrets in Development).");
+        }
+
+        return connectionString;
+    }
+
     private static void AddAiProvider(IServiceCollection services, AiOptions ai)
     {
         switch (ai.Provider.ToLowerInvariant())
