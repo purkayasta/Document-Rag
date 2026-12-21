@@ -401,15 +401,15 @@
         <span class="chip">.NET 11</span>
         <span class="chip">ASP.NET Core Minimal APIs</span>
         <span class="chip">EF Core + Npgsql</span>
-        <span class="chip">PostgreSQL 16 + pgvector</span>
+        <span class="chip">PostgreSQL 19 + pgvector</span>
         <span class="chip">Ollama · qwen3-embedding:4b</span>
         <span class="chip">Ollama · qwen3.5:9b-mlx</span>
         <span class="chip">Ollama · qwen3.5:4b-mlx</span>
         <span class="chip">Hybrid vector + keyword search</span>
         <span class="chip">Scan mode</span>
-        <span class="chip">xUnit + node --test</span>
-        <span class="chip">React 19 + Vite 8</span>
-        <span class="chip">Tailwind v4 + shadcn/ui</span>
+        <span class="chip">xUnit</span>
+        <span class="chip">Angular 22 (zoneless, signals)</span>
+        <span class="chip">Plain SCSS</span>
       </div>
 
       <h2>How a question becomes an answer</h2>
@@ -442,8 +442,8 @@ flowchart LR
         <button class="roadmap-card" data-tab="rag"><span class="num">05</span><h4>RAG Query Pipeline</h4><p>Hybrid retrieval, prompt construction, streaming answers, no-context short-circuit, scan mode.</p></button>
         <button class="roadmap-card" data-tab="infra"><span class="num">06</span><h4>Persistence &amp; Infra</h4><p>Postgres/pgvector schema, EF migrations, docker-compose, logging, caching.</p></button>
         <button class="roadmap-card" data-tab="decisions"><span class="num">07</span><h4>Design Decisions</h4><p>Every major trade-off: what was chosen, what was passed over, and why.</p></button>
-        <button class="roadmap-card" data-tab="frontend"><span class="num">08</span><h4>Frontend</h4><p>React/Vite SPA — stack, in-house router, routes, SSE streaming, Markdown rendering, upload UX, theming, scripts.</p></button>
-        <button class="roadmap-card" data-tab="testing"><span class="num">09</span><h4>Testing</h4><p>xUnit project for the pure backend logic, node --test for the frontend, what is and is not covered.</p></button>
+        <button class="roadmap-card" data-tab="frontend"><span class="num">08</span><h4>Frontend</h4><p>Angular SPA — zoneless + signals stack, routes, chat streaming, in-house Markdown rendering, upload UX, live log console, theming, scripts.</p></button>
+        <button class="roadmap-card" data-tab="testing"><span class="num">09</span><h4>Testing</h4><p>xUnit project for the pure backend logic, what is and is not covered; the Angular app has no tests yet.</p></button>
       </div>
 
       <div class="callout">
@@ -470,12 +470,12 @@ flowchart LR
       <h2>Full-stack layout</h2>
       <div class="diagram"><div class="mermaid">
 flowchart LR
-    Browser["Browser<br/>React SPA (Vite dev server, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
+    Browser["Browser<br/>Angular SPA (ng serve, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
     API --> SVC["Document-Rag.Services<br/>domain + business logic"]
     SVC --> DB[(Postgres + pgvector)]
     SVC --> Ollama[Ollama<br/>embeddings + chat]
       </div></div>
-      <p>The frontend (<code>src/Frontend/document-rag-ui</code>) is a separate Vite/React project, not part of the .NET solution. It calls the API through a dev-server proxy (<code>/api/*</code> → <code>http://localhost:5240</code>, prefix stripped).</p>
+      <p>The frontend (<code>src/Frontend/document-rag-web</code>) is a separate Angular project, not part of the .NET solution. It calls the API through a dev-server proxy (<code>/api/*</code> → <code>http://localhost:5240</code>, prefix stripped).</p>
 
       <h2>Backend project layout</h2>
       <p>Two production assemblies plus a test project, no separate Domain/Infrastructure projects:</p>
@@ -494,7 +494,7 @@ flowchart LR
         Features["Chat, Sessions, Documents,<br/>Retrieval, Scan, Health"]
         Ai["Ai/*<br/>IAiProvider + OllamaAiProvider"]
         Ing["Ingestion/*<br/>worker, converters, chunking, enrichment"]
-        Log["Logging/*<br/>Serilog broadcast sink"]
+        Log["Logging/*<br/>LogBuffer: in-memory log ring"]
         Opt["Options/*<br/>strongly-typed config"]
     end
     subgraph TST["Document-Rag.Tests  (xUnit)"]
@@ -521,7 +521,7 @@ flowchart TD
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
     Route -->|/logs| LogEp[LogEndpoints]
-    LogEp --> LB[LogBroadcaster<br/>in-memory]
+    LogEp --> LB[LogBuffer<br/>in-memory ring]
     DocEp --> DocSvc[Services layer]
     SessEp --> DocSvc
     HealthEp --> DocSvc
@@ -535,10 +535,10 @@ flowchart TD
       <div class="table-wrap"><table>
         <thead><tr><th>Dependency</th><th>Role</th><th>Where it runs</th></tr></thead>
         <tbody>
-          <tr><td>PostgreSQL 16 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
+          <tr><td>PostgreSQL 19 + pgvector</td><td>Relational data + vector similarity search, one datastore</td><td>Docker (<code>docker-compose.yml</code>)</td></tr>
           <tr><td>Model provider (Ollama today)</td><td>Embeddings (<code>qwen3-embedding:4b</code>, 1536-dim), chat (<code>qwen3.5:9b-mlx</code>) and enrichment (summaries/facts; <code>qwen3.5:4b-mlx</code> as shipped, the chat model when <code>Ai:EnrichmentModel</code> is empty). Context window <code>Ai:ContextWindowTokens</code> (8192) applied to every client; thinking is switched off for chat calls</td><td>Host machine, <code>localhost:11434</code></td></tr>
           <tr><td>Local disk</td><td>Uploaded file storage (<code>FileStorage:UploadPath</code>)</td><td>API host filesystem</td></tr>
-          <tr><td>React SPA</td><td>Chat / documents / logs / health UI</td><td>Vite dev server (or a static build), <code>localhost:5173</code></td></tr>
+          <tr><td>Angular SPA</td><td>Chat / documents / logs / health UI</td><td><code>ng serve</code> dev server (or a static build), <code>localhost:5173</code></td></tr>
         </tbody>
       </table></div>
       <p>The model provider is hidden behind <code>IAiProvider</code> (create a chat client, create an embedding generator, list available models). <code>OllamaAiProvider</code> is the only class that knows it is Ollama; <code>Ai:Provider</code> selects the adapter at startup and an unknown value fails fast with a clear error. Swapping provider means writing one adapter class and changing that config key.</p>
@@ -695,8 +695,7 @@ erDiagram
       <div class="table-wrap"><table>
         <thead><tr><th>Verb</th><th>Route</th><th>Description</th></tr></thead>
         <tbody>
-          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries (each carries an optional <code>sessionId</code>/<code>sessionName</code> when from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live until the client disconnects.</td></tr>
-          <tr><td class="verb v-get">GET</td><td><code>/logs?since=</code></td><td>Polling alternative — returns <code>{ cursor, entries }</code>: entries newer than a sequence cursor (default 0), plus the current cursor.</td></tr>
+          <tr><td class="verb v-get">GET</td><td><code>/logs/stream</code></td><td>SSE stream of log entries — <code>{ sequence, timestamp, level, category, message, segments, properties, exception, sessionId, sessionName }</code>, where <code>segments</code> is the message split into literal text and <code>{ text, property }</code> values and <code>properties</code> holds every property's raw value — starting from the moment the client connects. Event ids are the entry sequence, so a reconnect with <code>Last-Event-ID</code> (or <code>?since=</code>) resumes exactly where it left off.</td></tr>
         </tbody>
       </table></div>
     </section>
@@ -934,20 +933,20 @@ flowchart TD
       <div class="table-wrap"><table>
         <thead><tr><th>Service</th><th>Image</th><th>Notes</th></tr></thead>
         <tbody>
-          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg16</td><td>Only containerized service — port 5432 on localhost only, password from the git-ignored <code>.env</code>, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
+          <tr><td>postgres</td><td class="mono">pgvector/pgvector:pg19</td><td>Only containerized service — the official <code>postgres:19</code> image with pgvector added; data volume <code>postgres19_data</code> mounted at <code>/var/lib/postgresql</code> (the Postgres 18+ layout), named per major because a new major can't open an older one's data; port 5432 on localhost only, password from the git-ignored <code>.env</code>, healthcheck via <code>pg_isready</code> (interval 10s, retries 10, start_period 10s).</td></tr>
         </tbody>
       </table></div>
-      <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). The Postgres command sets <code>hnsw.ef_search=200</code> and <code>hnsw.iterative_scan=relaxed_order</code>: an HNSW scan otherwise returns at most 40 rows by default, which would silently cap the <code>TopK × 5</code> hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan needs pgvector ≥ 0.8, so re-pull the image if it was fetched earlier. Compose runs no API container and no reverse proxy (<code>Document-Rag.Api/Dockerfile</code> can build a .NET 11 Alpine image from <code>src/Backend</code>, copying <code>Directory.Packages.props</code> first for Central Package Management, but compose does not use it) — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm run dev</code>.</p>
+      <p>Only Postgres is containerized. Ollama runs natively on the host at <code>localhost:11434</code> (avoids GPU passthrough complexity in Docker). The Postgres command sets <code>hnsw.ef_search=200</code> and <code>hnsw.iterative_scan=relaxed_order</code>: an HNSW scan otherwise returns at most 40 rows by default, which would silently cap the <code>TopK × 5</code> hybrid candidates and scan mode's 2000-hit ceiling. Iterative scan is on by default since pgvector 1.0; it is set explicitly so the mode doesn't depend on the installed version. Compose runs no API container and no reverse proxy (<code>Document-Rag.Api/Dockerfile</code> can build a .NET 11 Alpine image from <code>src/Backend</code>, copying <code>Directory.Packages.props</code> first for Central Package Management, but compose does not use it) — this compose file is dev-only infra. The API self-migrates and runs via <code>dotnet run</code>; the frontend via <code>npm start</code>.</p>
 
       <h2>Logging</h2>
       <ul>
-        <li><code>LogBroadcaster</code> (singleton) — bounded ring buffer (last 1000 entries) + a map of live SSE subscribers (each bounded at 256, drop-oldest), monotonic sequence numbers.</li>
-        <li><code>BroadcastLogSink</code> — a custom Serilog sink, wired in <code>LoggingConfiguration.AddSerilogLogging</code> alongside console and rolling-daily-file (<code>logs/log-.txt</code>) sinks, republishing every log event into <code>LogBroadcaster</code>. Chat/session log calls (in <code>ChatService</code>, <code>SessionService</code> and the chat SSE endpoint) use <code>{SessionId}</code> (and, in <code>SessionService</code>, <code>{SessionName}</code>) structured templates; when present, the sink lifts those onto <code>LogEntry.SessionId</code>/<code>SessionName</code> so the Logs page can filter by conversation.</li>
+        <li><code>LogBuffer</code> (singleton) — a fixed ring of the newest 1000 entries behind one <code>SemaphoreSlim(1, 1)</code>; the sequence number is the slot, so new entries overwrite the oldest and reads are a direct copy, always in order.</li>
+        <li><code>LogBufferSink</code> (API project, <code>Logging/</code>) — a custom Serilog sink, wired in <code>LoggingConfiguration.AddSerilogLogging</code> alongside console and rolling-daily-file (<code>logs/log-.txt</code>) sinks, appending every log event to <code>LogBuffer</code> as a <code>LogEntry</code>: the rendered message, the message split into text and property-value <code>segments</code>, and every property's raw value in <code>properties</code>. It lives in the API project because Serilog is chosen and configured there; <code>Document-Rag.Services</code> has no Serilog dependency and logs only through <code>ILogger&lt;T&gt;</code>. Chat/session log calls (in <code>ChatService</code>, <code>SessionService</code> and the chat SSE endpoint) use <code>{SessionId}</code> (and, in <code>SessionService</code>, <code>{SessionName}</code>) structured templates; when present, the sink lifts those onto <code>LogEntry.SessionId</code>/<code>SessionName</code> so the Logs page can label conversation filters.</li>
         <li>Levels come from the <code>Serilog</code> section of <code>appsettings.json</code>: <code>Information</code> by default, with <code>Microsoft.AspNetCore</code>, <code>Microsoft.EntityFrameworkCore.Database.Command</code> and <code>System.Net.Http.HttpClient</code> overridden to <code>Warning</code> to keep the stream readable.</li>
         <li>What gets logged: request method/path/status/duration (<code>RequestLoggingMiddleware</code>), 4xx rejections as warnings and 5xx as errors (<code>ExceptionHandlingMiddleware</code>), chat stages (history size, chunks kept, first-token latency, token usage, total time), SSE client disconnects and stream failures, ingestion stages and timing, and degraded health checks.</li>
-        <li>Exposed via <code>GET /logs/stream</code> (SSE, replay-then-live) and <code>GET /logs?since=</code> (cursor polling).</li>
+        <li>Exposed via <code>GET /logs/stream</code> (SSE via <code>TypedResults.ServerSentEvents</code>): each connection starts at the newest entry and checks the buffer every 250 ms — no per-connection queues or subscriptions.</li>
       </ul>
-      <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer and subscriber set — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
+      <div class="callout warn"><strong>Limitation:</strong> single-instance, in-memory log tailer. Each API instance has its own buffer — it does not aggregate logs the way Seq/ELK/Loki would. Fine for a single-user local app; would need a shared sink before running more than one instance.</div>
 
       <h2>No session cache</h2>
       <p>Sessions and messages are read straight from Postgres on every request. Adding a message writes the new message with its citations and the session's <code>UpdatedAt</code> in one save, and never rewrites earlier messages. A citation whose document no longer exists is saved without a <code>DocumentId</code>.</p>
@@ -1073,17 +1072,17 @@ flowchart TD
 
       <div class="decision">
         <h3>Tests cover pure logic only</h3>
-        <div class="chosen">CHOSEN → xUnit for chunking and prompt building, node --test for the SSE parser; no in-memory database fakes</div>
+        <div class="chosen">CHOSEN → xUnit for chunking, prompt building and the log buffer; no in-memory database fakes (the Angular app has no tests yet)</div>
         <p>An in-memory EF provider cannot run <code>tsvector</code> or pgvector operators, so a test using it would pass while proving nothing. Postgres-backed search has to be checked against the real database. Cost: SQL queries, the ingestion service, scan orchestration and the chat service have no automated tests today.</p>
       </div>
 
       <div class="decision">
-        <h3>Frontend: in-house router and native inputs vs. routing/UI libraries</h3>
-        <div class="chosen">CHOSEN → small History-API router on useSyncExternalStore (lib/router.ts, components/Link.tsx, lib/matchPath.ts), native file input + drag events, the app's own ThemeProvider</div>
-        <p>Alternative considered: <code>react-router</code>, <code>react-dropzone</code> and <code>next-themes</code> (all previously installed).</p>
+        <h3>Frontend: Angular built-ins and small in-house pieces vs. UI libraries</h3>
+        <div class="chosen">CHOSEN → Angular 22 (zoneless, signals, signal forms, httpResource) with plain SCSS; in-house Markdown renderer, icons, toasts, native &lt;dialog&gt; confirm, native file input + drag events, theme switch</div>
+        <p>Alternative considered: Angular Material or Tailwind for styling, and <code>marked</code>/<code>ngx-markdown</code> with a syntax highlighter for replies. (The app replaced a React UI built on Tailwind, shadcn/ui and <code>react-markdown</code>.)</p>
         <div class="tradeoff-grid">
-          <div class="pro"><span class="label">Pros</span>Entry chunk dropped from 522 kB to 432 kB. The app has a handful of flat routes, so a full router's loaders, nested layouts and data APIs went unused. Fewer dependencies to upgrade and audit. Fixed a real bug: <code>next-themes</code>' provider was never mounted, so toasts ignored the theme toggle; the toaster now reads the app's own provider.</div>
-          <div class="con"><span class="label">Cons</span>No nested routes, route loaders, scroll restoration or blockers — anything beyond path matching has to be written by hand. Drag-and-drop edge cases (e.g. directory drops, MIME sniffing) that <code>react-dropzone</code> handles are not covered.</div>
+          <div class="pro"><span class="label">Pros</span>No runtime dependencies beyond Angular, RxJS and tslib, so nothing else to upgrade or audit. The Markdown renderer escapes every character before it builds any tag and allows only safe link schemes, so it is safe by construction (Angular's sanitizer runs on top). Signals and zoneless change detection keep state simple and updates cheap; every page is a lazy chunk.</div>
+          <div class="con"><span class="label">Cons</span>Markdown covers what the model writes (headings, emphasis, code, lists, tables, quotes, links), not all of CommonMark; no syntax colouring in code blocks. Components a UI kit would supply (menus, tooltips, focus traps) have to be written and kept accessible by hand.</div>
         </div>
       </div>
     </section>
@@ -1092,105 +1091,133 @@ flowchart TD
     <section class="tab-panel" id="tab-frontend">
       <span class="eyebrow">08 · Client</span>
       <h1>Frontend</h1>
-      <p class="lede"><code>src/Frontend/document-rag-ui</code> — a separate Vite/React project, the UI for chatting with documents, managing uploads, and observing the backend (logs, health).</p>
+      <p class="lede"><code>src/Frontend/document-rag-web</code> — a separate Angular project (not part of the .NET solution), the UI for chatting with documents, managing uploads, and watching the backend (live logs, health).</p>
 
       <div class="chips">
-        <span class="chip">React 19.3</span>
-        <span class="chip">TypeScript 7</span>
-        <span class="chip">In-house router</span>
-        <span class="chip">Vite 8</span>
-        <span class="chip">React Compiler</span>
-        <span class="chip">Tailwind v4</span>
-        <span class="chip">shadcn/ui</span>
-        <span class="chip">react-markdown + rehype-highlight</span>
-        <span class="chip">Geist</span>
+        <span class="chip">Angular 22</span>
+        <span class="chip">Zoneless</span>
+        <span class="chip">Signals</span>
+        <span class="chip">Signal forms</span>
+        <span class="chip">httpResource</span>
+        <span class="chip">Plain SCSS</span>
+        <span class="chip">No third-party runtime packages</span>
       </div>
 
-      <h2>Stack notes</h2>
+      <h2>Stack</h2>
+
       <ul>
-        <li><strong>React 19.3</strong> + <strong>TypeScript 7</strong>, with a small in-house router built on the History API: <code>src/lib/router.ts</code> (<code>usePathname</code> via <code>useSyncExternalStore</code> on <code>popstate</code>; <code>navigate</code> = <code>history.pushState</code> + a synthetic <code>popstate</code>), <code>src/components/Link.tsx</code> (an <code>&lt;a&gt;</code> that navigates client-side; modified/middle clicks fall through to the browser), and <code>src/lib/matchPath.ts</code> for <code>/chat/:sessionId</code>-style params. It replaced react-router to cut ~90 kB from the entry chunk — the app only needs path matching and links, no loaders/actions/blocking.</li>
-        <li><strong>Vite 8</strong> with the React Compiler enabled (<code>reactCompilerPreset()</code> from <code>@vitejs/plugin-react</code>, run through <code>@rolldown/plugin-babel</code>; backed by <code>babel-plugin-react-compiler</code>) — no manual <code>useMemo</code>/<code>useCallback</code> idiom required for this codebase's components.</li>
-        <li><strong>Tailwind v4</strong> (<code>@tailwindcss/vite</code>) + <strong>shadcn/ui</strong> built on <code>@base-ui/react</code>, <code>class-variance-authority</code>, <code>clsx</code>/<code>tailwind-merge</code> — components are copied-in, editable source files (not an installed dependency), the standard shadcn/ui approach.</li>
-        <li><code>react-markdown</code> + <code>remark-gfm</code> + <code>rehype-highlight</code> render assistant replies (styled with <code>@tailwindcss/typography</code>; <code>hljs-*</code> token colors for light and dark live in <code>index.css</code>); they live in the lazily loaded <code>MarkdownContent</code> chunk.</li>
-        <li>Font: bundled Geist (<code>@fontsource-variable/geist</code>, imported in <code>index.css</code>), no external font requests.</li>
-        <li><code>sonner</code> (toasts), <code>lucide-react</code> (icons). Theming and drag-and-drop upload are in-house — no <code>next-themes</code>/<code>react-dropzone</code>.</li>
-        <li>No state-management library — local component/hook state only. Matches the app's scope: a handful of pages, no complex shared client state.</li>
-        <li>Lint: <code>oxlint</code> (<code>.oxlintrc.json</code>: react/typescript/oxc plugins, <code>rules-of-hooks</code> as error, <code>only-export-components</code> as warn — turned off for the generated <code>src/components/ui/**</code>).</li>
+        <li><strong>Angular 22.3</strong>, standalone components only, <strong>zoneless</strong> change detection (<code>provideZonelessChangeDetection()</code> stated explicitly in <code>app.config.ts</code>; there is no <code>zone.js</code>), <code>ChangeDetectionStrategy.OnPush</code> on every component.</li>
+        <li><strong>Signals for all state</strong>: small <code>signal</code>/<code>computed</code> stores (<code>core/session-store.ts</code>, <code>chat/chat-store.ts</code>, <code>documents/documents-store.ts</code>, <code>logs/log-stream.ts</code>); <code>httpResource</code> for read-only views (health, ingestion stats); <strong>signal forms</strong> (<code>form()</code> + <code>[formField]</code>, with <code>required</code>/<code>maxLength</code>) for the message box and the conversation rename box; <code>input()</code>/<code>output()</code>/<code>model()</code>/<code>viewChild()</code> for component APIs; <code>debounced()</code> for the log filter; <code>afterRenderEffect</code> for scroll-follow.</li>
+        <li>Built-in control flow (<code>@if</code>/<code>@for</code>/<code>@switch</code>), lazy-loaded route components (<code>loadComponent</code>), <code>withComponentInputBinding()</code> so <code>:sessionId</code> arrives as an input, a <code>canMatch</code> guard that sends non-numeric <code>/chat/:id</code> to the not-found page.</li>
+        <li><strong>Plain SCSS</strong> with CSS custom properties for light and dark themes — no Tailwind, no Angular Material. Answers are set in a system serif (Charter/Iowan Old Style), the UI in the system sans, logs and code in the system monospace; no font downloads.</li>
+        <li><strong>No third-party runtime packages</strong> beyond Angular, RxJS and tslib. Small in-house pieces instead:<ul><li><code>shared/markdown.ts</code> — Markdown → HTML (headings, emphasis, inline and fenced code, block quotes, nested lists, GFM tables with alignment, rules, links). All text is HTML-escaped before any tag is produced; links allow only <code>http(s):</code>, <code>mailto:</code>, <code>/</code> and <code>#</code>; NUL characters are stripped so the renderer's internal placeholders can't be forged. Angular's sanitizer still runs on the <code>[innerHTML]</code> binding, so the renderer uses classes and elements (not <code>style</code>/<code>data-*</code>, which the sanitizer strips). No syntax colouring.</li><li><code>shared/icon.ts</code> — inline SVG paths.</li><li><code>shared/brand-mark.ts</code> (sidebar) and <code>chat/welcome-art.ts</code> (new-chat screen) — the artwork from the README banner (<code>docs/assets/banner.svg</code>), inlined so it follows the app's theme variables; <code>public/favicon.svg</code> is the mark as a favicon.</li><li><code>core/toast.ts</code> + <code>shared/toast-outlet.ts</code> — toasts.</li><li><code>shared/confirm-dialog.ts</code> — confirmations on the native <code>&lt;dialog&gt;</code> element.</li></ul></li>
+        <li><code>HttpClient</code> uses the XHR backend (<code>withXhr()</code>), because only XHR reports upload progress; chat replies are a streamed POST and are read with <code>fetch</code> (<code>core/chat-stream.ts</code>).</li>
+        <li>Formatting: Prettier (<code>.prettierrc</code>). No linter is configured.</li>
       </ul>
 
       <h2>Scripts</h2>
+
       <div class="table-wrap"><table>
         <thead><tr><th>Script</th><th>Command</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td class="mono">npm run dev</td><td><code>vite</code></td><td>Dev server on <code>:5173</code> with the <code>/api</code> proxy</td></tr>
-          <tr><td class="mono">npm run build</td><td><code>tsc -b &amp;&amp; vite build</code></td><td>Type-check, then production bundle to <code>dist/</code></td></tr>
-          <tr><td class="mono">npm run lint</td><td><code>oxlint</code></td><td>Lint</td></tr>
-          <tr><td class="mono">npm run preview</td><td><code>vite preview</code></td><td>Serve the built bundle</td></tr>
-          <tr><td class="mono">npm test</td><td><code>node --test src/**/*.test.ts</code></td><td>Node's built-in test runner (native TS type stripping, no test framework); <code>src/lib/matchPath.test.ts</code> and <code>src/services/ChatEvent.test.ts</code></td></tr>
+          <tr><td><code>npm start</code></td><td><code>ng serve</code></td><td>Dev server on <code>:5173</code> with the <code>/api</code> proxy (<code>proxy.conf.json</code>)</td></tr>
+          <tr><td><code>npm run build</code></td><td><code>ng build</code></td><td>Production build to <code>dist/</code> (type-checks templates with <code>strictTemplates</code>)</td></tr>
         </tbody>
       </table></div>
 
-      <h2>Routes</h2>
-      <p><code>main.tsx</code> renders <code>ThemeProvider</code> → <code>RootLayout</code> + <code>Toaster</code>. <code>RootLayout</code> resolves the current route with <code>useCurrentRoute()</code> (first match in the route table in <code>src/routes.ts</code>, else <code>NotFoundPage</code>) and renders its page inside a <code>&lt;Suspense&gt;</code> — each page is <code>React.lazy</code>-loaded, so it ships as its own chunk. Pages receive <code>PageProps</code> (<code>params</code>, <code>onReplyCompleted</code>).</p>
+      <p>Initial load is about 105 kB transferred (Angular itself is most of it); each page is a lazy chunk of 1–8 kB transferred.</p>
+
+      <h2>Routes (<code>src/app/app.routes.ts</code>)</h2>
+
       <div class="table-wrap"><table>
-        <thead><tr><th>Route</th><th>Page</th><th>Purpose</th></tr></thead>
+        <thead><tr><th>Route</th><th>Component</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td class="mono">/</td><td>ChatPage</td><td>New / default chat</td></tr>
-          <tr><td class="mono">/chat/:sessionId</td><td>ChatPage</td><td>A specific conversation</td></tr>
-          <tr><td class="mono">/documents</td><td>DocumentsPage</td><td>Upload, list, delete documents</td></tr>
-          <tr><td class="mono">/logs</td><td>LogsPage</td><td>Live backend log stream</td></tr>
-          <tr><td class="mono">/health</td><td>HealthPage</td><td>DB / embedding model / chat model status</td></tr>
-          <tr><td class="mono">anything else</td><td>NotFoundPage</td><td>"Page not found" screen with the bad path and a link back to chat</td></tr>
+          <tr><td><code>/</code></td><td><code>ChatPage</code></td><td>New chat — the first question creates the conversation</td></tr>
+          <tr><td><code>/chat/:sessionId</code></td><td><code>ChatPage</code></td><td>A conversation (digits only, via <code>canMatch</code>)</td></tr>
+          <tr><td><code>/documents</code></td><td><code>DocumentsPage</code></td><td>Upload, list, retry and delete documents</td></tr>
+          <tr><td><code>/logs</code></td><td><code>LogsPage</code></td><td>Live backend log console</td></tr>
+          <tr><td><code>/health</code></td><td><code>HealthPage</code></td><td>Database and model status</td></tr>
+          <tr><td>anything else</td><td><code>NotFoundPage</code></td><td>The bad path and a link to a new chat</td></tr>
         </tbody>
       </table></div>
 
       <h2>Layout</h2>
+
       <div class="diagram"><div class="mermaid">
 flowchart TD
-    RootLayout --> Header["Header markup (inline in RootLayout.tsx):<br/>brand, nav links, dark-mode toggle, mobile menu"]
-    RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
-    RootLayout --> Outlet["useCurrentRoute() → current page"]
-    Sidebar -->|"useSessions, lifted to RootLayout"| Outlet
+    App["App (app.ts)<br/>layout grid, mobile drawer, toasts"] --> Sidebar["Sidebar<br/>New chat, conversations, Documents / Logs / Health, theme"]
+    App --> Outlet["router-outlet → current page"]
+    Sidebar -->|SessionStore, root-provided| Outlet
       </div></div>
-      <p><code>useSessions</code> (session list state — select/rename/delete) lives at the <code>RootLayout</code> level, above the rendered page, and is threaded down into <code>Sidebar</code> — this is why renaming or deleting a session from the sidebar is reflected immediately regardless of which page is open. Its <code>generateTitle</code> is passed to pages as <code>onReplyCompleted</code>: after a chat reply finishes, a session still titled <code>New Conversation…</code> gets an LLM-generated title (<code>POST /sessions/{id}/title</code>) and the list refreshes. Deleting the open session navigates back to <code>/</code>.</p>
+
+      <p><code>SessionStore</code> (root-provided) holds the conversation list, so renaming or deleting in the sidebar shows up on every page. After a reply finishes, a conversation still titled <code>New Conversation…</code> gets a generated title (<code>POST /sessions/{id}/title</code>) and the list refreshes. Deleting the open conversation navigates to <code>/</code>.</p>
+
+      <p>Below 52rem the sidebar becomes a drawer: hidden with <code>visibility: hidden</code> when closed (so Tab and screen readers skip it), focus moves into it when it opens and back to the menu button when it closes, Escape closes it.</p>
 
       <h2>Talking to the backend</h2>
+
       <ul>
-        <li><code>vite.config.ts</code> proxies <code>/api/*</code> to <code>http://localhost:5240</code>, stripping the prefix — no CORS workarounds, no hardcoded absolute backend URL.</li>
-        <li>Most services (<code>healthService.ts</code>, <code>documentService.ts</code>, <code>sessionService.ts</code>, <code>messageService.list</code>, <code>logService.since</code>) go through a shared <code>http()</code> helper in <code>services/http.ts</code>, which throws with the backend's <code>{ error }</code> message on non-2xx. Two exceptions besides streaming chat: <code>documentService.upload</code> uses <code>XMLHttpRequest</code> (for upload progress events), and <code>logService.stream</code> uses <code>EventSource</code> on <code>GET /api/logs/stream</code>.</li>
-        <li><code>messageService.ts</code>'s <code>send(sessionId, content, mode, handlers, signal)</code> is the exception: it can't use <code>EventSource</code> (GET-only), so it issues a raw <code>fetch(POST ...)</code> with <code>{ content, mode }</code> and manually reads the <code>text/event-stream</code> body. The framing is a pure function, <code>parseChatEvents</code> in <code>services/ChatEvent.ts</code>: it splits buffered text on double-newline, keeps the unfinished tail for the next read, strips the <code>data:</code> prefix and skips malformed frames. <code>send</code> then dispatches each event (<code>token</code> → <code>onToken</code>, <code>progress</code> → <code>onProgress</code>, <code>done</code> → <code>onDone</code>; an <code>error</code> event throws).</li>
+        <li><code>proxy.conf.json</code> proxies <code>/api/*</code> to <code>http://localhost:5240</code>, stripping the prefix.</li>
+        <li><code>core/session-api.ts</code> and <code>core/document-api.ts</code> wrap <code>HttpClient</code> and return promises (<code>firstValueFrom</code>); <code>core/api-error.ts</code> turns any error into a readable message (the API's <code>{ error }</code> body, plain text, or "the server is unreachable" for status 0).</li>
+        <li><code>core/chat-stream.ts</code> posts the question with <code>fetch</code> (<code>EventSource</code> can only GET) and reads the <code>text/event-stream</code> body through a <code>TextDecoderStream</code>. <code>parseChatEvents</code> (<code>core/chat-events.ts</code>) splits on blank lines, keeps the unfinished tail for the next read, reads only the <code>data:</code> lines of each frame, and skips malformed frames. A stream that ends without a <code>done</code> event is treated as a failure (the server saves a turn only when it sends <code>done</code>), and the reader is always released.</li>
+        <li><code>logs/log-stream.ts</code> uses <code>EventSource</code> on <code>GET /api/logs/stream</code>.</li>
+        <li>See 03-api-reference.md for the event shapes.</li>
       </ul>
 
-      <h2>Chat streaming UX</h2>
-      <p><code>useMessages.ts</code> tags its state with the session it belongs to, and everything the hook returns (<code>messages</code>, <code>loading</code>, <code>sending</code>, <code>failedContent</code>) is derived for the <em>current</em> session. The initial message load is cancelled on session change, and stream updates are applied only if their session is still the loaded one — so switching conversations mid-stream never shows another session's messages or leaks its tokens. <code>ChatPage</code> keys <code>MessageList</code> by session so its scroll-follow state resets per conversation.</p>
-      <ol>
-        <li>On send, the user's message and an empty placeholder assistant message are appended optimistically (negative local IDs), before the server responds.</li>
-        <li>The <code>onToken</code> callback appends streamed text to that placeholder as tokens arrive — an empty assistant bubble renders as a 3-dot typing indicator, then renders content through the lazily loaded <code>MarkdownContent</code> (Suspense fallback: the same text as a plain pre-wrapped paragraph). <code>MessageList</code> auto-scrolls only while the user is near the bottom, otherwise shows a "Jump to latest" button.</li>
-        <li><code>onDone</code> replaces the placeholder's local ID with the real server <code>messageId</code> and attaches <code>citations</code> and token counts (<code>promptTokens</code>/<code>completionTokens</code>/<code>searchTokens</code>). <code>MessageBubble</code> renders citations as source badges (filename + relevance %) below the answer, plus a combined token-usage footer.</li>
-        <li>On failure the optimistic pair is removed, a toast is shown, and <code>ChatPage</code> shows a "Message failed to send" banner with a Retry button (<code>retryLastMessage</code>).</li>
-      </ol>
-      <h3>Search / Scan toggle and scan progress</h3>
-      <p><code>MessageInput</code> has a Search / Scan toggle built from the existing <code>Button</code> (<code>aria-pressed</code>), with a one-line hint that scan is for "how many" / "list all" questions; the chosen mode is sent with the message and remembered with a failed send so Retry reuses it. In scan mode the backend sends <code>progress</code> events while it verifies documents; <code>useMessages</code> keeps them per session (<code>scanProgress</code>) and <code>ChatPage</code> shows a <code>Progress</code> bar ("Verified 12 of 30") with a Cancel button above the input. Cancel aborts the fetch (the backend treats it as a disconnect), removes the two local bubbles and toasts "Scan cancelled". The Cancel button appears with the first <code>progress</code> event, so it is not available during the initial search or classification. The result is Markdown, rendered like any answer, with citations as source badges.</p>
-      <p><strong>Empty replies never leave a loader behind.</strong> A <code>noContext</code> reply streams no tokens, and a model can also return nothing. On <code>done</code>, <code>getFinalAnswerContent</code> (in <code>services/ChatEvent.ts</code>) keeps whatever streamed, or else substitutes the no-context message or "The model returned an empty response.", so the placeholder bubble never stays an empty typing indicator. The no-context text mirrors <code>PromptBuilder.NoContextAnswer</code>, so a reload shows the same wording.</p>
+      <h2>Chat (<code>chat/chat-store.ts</code>)</h2>
 
-      <h2>Documents UX</h2>
-      <p><code>DocumentUpload.tsx</code> is a native <code>&lt;input type="file" multiple&gt;</code> inside a <code>&lt;label&gt;</code> plus <code>dragover</code>/<code>dragleave</code>/<code>drop</code> handlers on the card; files are filtered client-side to <code>.pdf</code>/<code>.docx</code>/<code>.txt</code>/<code>.md</code> and each is uploaded separately.</p>
-      <p><code>DocumentsPage</code> → <code>useDocuments()</code> tracks in-flight upload progress alongside the persisted document list, and pages through the backend's paginated <code>/documents</code> endpoint (loads page 1 up front, exposes <code>hasMore</code>/<code>loadMore</code> for the rest). While any document is <code>Pending</code>/<code>Processing</code> it polls every 2s so status transitions show up without a manual refresh. In-progress uploads (name + progress bar) render above completed documents (status icon, hover-reveal delete), with a hover-reveal retry action and inline error message for <code>Failed</code> documents (<code>retryDocument</code> → <code>POST /documents/{id}/retry</code>). This mirrors the backend's sync-accept/async-process split: the UI shows a document the moment upload completes, then reflects <code>Pending → Processing → Completed/Failed</code> as the backend catches up.</p>
+      <ul>
+        <li><strong>Messages are kept per conversation</strong> (<code>Map&lt;sessionId, Message[]&gt;</code>), so a reply keeps streaming into its own conversation while another one is open, and coming back shows it intact. A conversation whose reply is streaming is not reloaded; every other load carries a token, so an older response can't overwrite a newer one.</li>
+        <li><strong>One reply at a time.</strong> While a reply is being written, the other conversations show "Another conversation is still getting its reply." and can't send. Stop and scan progress always belong to that one reply.</li>
+        <li>On send, the question and an empty reply placeholder are added with negative local ids. Tokens and the final <code>done</code> event update the placeholder <strong>by its id</strong>. <code>done</code> swaps in the real message id, citations and token counts.</li>
+        <li>An empty reply shows a typing indicator; <code>getFinalAnswerContent</code> substitutes the no-context text (mirroring <code>PromptBuilder.NoContextAnswer</code>) or "The model returned an empty response." so it never stays empty.</li>
+        <li>Failure removes the two local messages, shows a toast and a "Send again" banner. Stop aborts the fetch (the backend treats it as a disconnect) and says the question wasn't saved.</li>
+        <li>From the new-chat page, the first question creates the conversation, then sends. If the reader navigates away meanwhile, nothing pulls them back; if creation fails, the typed text is put back in the message box.</li>
+        <li>The thread follows new text while the reader is at the bottom; scrolling up shows a "Latest" button.</li>
+      </ul>
 
-      <h2>Sessions pagination</h2>
-      <p><code>useSessions()</code> mirrors the same pattern for <code>/sessions</code>: loads the first page, exposes <code>hasMore</code>/<code>loadMore</code> to fetch and append subsequent pages.</p>
+      <h3>Search / Scan all</h3>
 
-      <h2>Logs UX</h2>
-      <p><code>LogsPage</code> subscribes to the SSE log stream (<code>EventSource</code>), keeping the newest 1000 entries in memory (with a Clear button). It derives the set of distinct sessions present in the buffered log stream (<code>sessionId</code>/<code>sessionName</code> on <code>LogEntry</code>) and renders one filter button per session alongside the log-level filters, so a chat turn's output can be isolated from the rest of the stream.</p>
+      <p>The message box has two toggle buttons (<code>aria-pressed</code>): <strong>Search</strong> (default) and <strong>Scan all</strong>, with a hint that scan is for "how many" / "list all" questions. During a scan the backend sends <code>progress</code> events; the page shows "Checked 12 of 30 documents" with a progress bar, and the send button becomes Stop.</p>
+
+      <h3>Sources</h3>
+
+      <p>Each answer ends with source cards: file name, a relevance bar and percentage. A citation whose document was deleted shows the name struck through with "deleted". Total tokens (search + prompt + completion) are shown under the answer.</p>
+
+      <h2>Documents (<code>documents/documents-store.ts</code>)</h2>
+
+      <ul>
+        <li>The drop zone is a <code>&lt;label&gt;</code> around a real <code>&lt;input type="file" multiple&gt;</code>, so it works by keyboard; drag-and-drop is handled on the label. Files are checked client-side (PDF, DOCX, TXT, Markdown, up to 15 MB) before upload, matching the API's own checks.</li>
+        <li>Each upload shows its own progress bar (XHR upload progress), then the list reloads.</li>
+        <li>The list pages through <code>/documents</code> ("Show more documents"). While anything is <code>Pending</code> or <code>Processing</code>, an <code>effect</code> polls every 2 s (cleaned up when nothing is in flight or the page closes). Every list request carries a generation number, so a slower, older response never overwrites a newer one, and a poll tick is skipped while a reload is still running.</li>
+        <li>Statuses read Queued / Indexing / Ready / Failed. Failed documents show their error and a retry button (<code>POST /documents/{id}/retry</code>). Delete asks for confirmation.</li>
+        <li>Indexed and failed counts come from <code>GET /documents/stats</code> via <code>httpResource</code>, reloaded after each list change.</li>
+      </ul>
+
+      <h2>Logs (<code>logs/log-stream.ts</code>, <code>logs/logs-page.*</code>, <code>logs/log-row.*</code>)</h2>
+
+      <ul>
+        <li>Shows what the server logs <strong>from the moment the page opens</strong>, <strong>newest first</strong>. Earlier entries are in the console and the log files.</li>
+        <li><strong>Parsed lines.</strong> Each row shows time, a three-letter level, the source (short class name) and the message built from the entry's <code>segments</code>: property values are tinted and clickable. Expanding a row lists the time, level, source and every property, each with "=" / "≠" buttons, plus the full stack trace.</li>
+        <li><strong>A colour per level</strong>: Verbose, Debug, Information, Warning, Error and Fatal each have their own colour (<code>--lvl-*</code> in <code>logs-page.scss</code>); warnings and worse also get a coloured left edge, errors and fatals a tinted row.</li>
+        <li><strong>Client-side filters</strong> (<code>logs/log-filters.ts</code>), all combined:<ul><li>a toggle per level, with counts;</li><li>a debounced text search over the message, source, property values and exception;</li><li>value filters shown as chips — <code>key = value</code> or <code>key ≠ value</code> (click the operator to flip it), added by clicking a value in a line, the "=" / "≠" buttons in an expanded row, or the "Add filter" picker (field, then one of the values seen for it, most common first). <code>SessionId</code> chips show the conversation's name when known.</li></ul></li>
+        <li>While you're scrolled down reading, new entries arriving on top don't move what you're looking at (browser scroll anchoring, with a script fallback where it's missing); a "Latest" button scrolls back to the top.</li>
+        <li><code>EventSource</code> reconnects by itself after a network drop and sends <code>Last-Event-ID</code>; the server resumes exactly after it. When the browser gives up for good (an error response, such as the dev proxy's 502 while the API restarts), the page reconnects itself with backoff (1 s doubling to 15 s) and passes <code>?since=&lt;last sequence&gt;</code>.</li>
+        <li>Status: Live / Connecting / "Server unreachable, retrying…" / Paused (with a count of entries that arrived while paused). Pause/resume, clear, and download what's shown as a <code>.log</code> file (oldest first). At most 3000 entries are kept (and held while paused).</li>
+        <li>Rows are keyed by a client-side id, so they stay unique across an API restart.</li>
+      </ul>
+
+      <h2>Health</h2>
+
+      <p><code>httpResource</code> loads <code>GET /health</code>; "Check again" calls <code>reload()</code>. Each check shows what the service is for, the model or database name, and Running/Down, under an overall summary.</p>
 
       <h2>Theming</h2>
-      <p><code>components/theme-provider.tsx</code> holds <code>light | dark | system</code> in React context (default <code>system</code>, persisted to <code>localStorage</code> under <code>document-rag-theme</code>) and applies the resolved <code>light</code>/<code>dark</code> class to <code>&lt;html&gt;</code>; Tailwind's <code>dark</code> variant keys off that class. <code>useTheme()</code> (<code>lib/theme.ts</code>) reads it — used by <code>mode-toggle.tsx</code> (header dropdown) and the sonner <code>Toaster</code> wrapper (<code>components/ui/sonner.tsx</code>).</p>
 
-      <h2>Initial-fetch cancellation</h2>
-      <p>Effects that fetch on mount (<code>useSessions</code>, <code>useMessages</code>, <code>HealthPage</code>) use a <code>cancelled</code> flag in the effect cleanup so a late response can't set state after unmount or a session switch (and StrictMode's double-mount doesn't double-apply results).</p>
+      <p><code>core/theme.ts</code> holds <code>system | light | dark</code> (persisted under <code>document-rag-theme</code> in <code>localStorage</code>) and sets <code>data-theme</code> on <code>&lt;html&gt;</code>; the tokens in <code>styles.scss</code> switch on it. An inline script in <code>index.html</code> applies the saved theme before first paint, so there's no flash. The sidebar button cycles System → Light → Dark.</p>
 
-      <h2>Design-system note</h2>
-      <p><code>components/ui/*</code> is the standard shadcn/ui generated set (alert-dialog, badge, button, card, dialog, dropdown-menu, input, progress, scroll-area, separator, sheet, skeleton, sonner, textarea, tooltip) — copied-in, editable components, not an installed dependency.</p>
+      <h2>Testing</h2>
+
+      <p>The Angular app has no automated tests yet; <code>ng build</code> (with <code>strictTemplates</code>) is the check. See 09-testing.md.</p>
 
       <footer class="page-footer">
         Generated from <code>Documentation/*.md</code> — the markdown files remain the
@@ -1202,17 +1229,16 @@ flowchart TD
     <section class="tab-panel" id="tab-testing">
       <span class="eyebrow">09 · Verification</span>
       <h1>Testing</h1>
-      <p class="lede">Automated tests cover the <strong>pure, branch-heavy logic</strong> on both sides — chunking, prompt building and the chat-stream parser. Nothing in the test suites needs Docker, Postgres or a model provider.</p>
+      <p class="lede">Automated tests cover the <strong>pure, branch-heavy backend logic</strong> — chunking, prompt building and the log buffer. The Angular frontend has no automated tests yet (<code>ng build</code> with <code>strictTemplates</code> is its check). Nothing in the test suites needs Docker, Postgres or a model provider.</p>
 
       <div class="table-wrap"><table>
         <thead><tr><th>Where</th><th>Runner</th><th>Command</th></tr></thead>
         <tbody>
           <tr><td><code>src/Backend/Document-Rag.Tests</code></td><td>xUnit (in <code>Document-Rag.slnx</code>)</td><td><code>dotnet test src/Backend/Document-Rag.Tests</code> — after <code>CleanAndRebuild.sh</code></td></tr>
-          <tr><td><code>src/Frontend/document-rag-ui/src/**/*.test.ts</code></td><td>Node's built-in <code>node --test</code> (native TypeScript, no framework)</td><td><code>npm test</code></td></tr>
         </tbody>
       </table></div>
       <p>The backend tests use xUnit v3 on Microsoft Testing Platform, which <code>global.json</code> in the repository root turns on for <code>dotnet test</code>.</p>
-      <p>GitHub Actions (<code>.github/workflows/ci.yml</code>) runs on every pull request and every push to <code>main</code>: backend build and tests, then frontend lint, tests and build in a separate job.</p>
+      <p>GitHub Actions (<code>.github/workflows/ci.yml</code>) runs on every pull request and every push to <code>main</code>: backend build and tests, then the Angular app's build (which type-checks templates) in a separate job.</p>
 
       <h2>Backend suite</h2>
       <p>The Tests project references <code>Document-Rag.Services</code> only. Fixtures use <code>Options.Create(new RagOptions { … })</code> and <code>NullLogger</code>; there is no mocking library and no database. Test classes are <code>sealed</code>, like the production code.</p>
@@ -1222,15 +1248,12 @@ flowchart TD
           <tr><td><code>MarkdownBlockParserTests</code></td><td>Block kinds and heading levels; <code>#hashtag</code> is a paragraph; list continuation lines; tables; code fences (backtick, tilde, unclosed); blank lines and thematic breaks dropped; CRLF/CR equal to LF; empty input</td></tr>
           <tr><td><code>ChunkPackerTests</code></td><td>Whole-document chunk with no path; nested and reset heading paths; text before the first heading; every chunk within the max and no text lost; overlap carried only when short; merging undersized chunks (shared path prefix, final tail, refusal when the merge would exceed the max); oversized paragraph, list, table (header repeated) and code (fences re-added); hard cut of a single huge token; <code>ChunkingService</code> honouring <code>RagOptions</code></td></tr>
           <tr><td><code>PromptBuilderTests</code></td><td>No chunks → null; confidence frame at the 0.2 / 0.35 boundaries and for keyword-only chunks; keyword-only chunks ignored when averaging; single- vs multi-source wording; heading-path labels; chunk order; history trimmed oldest-first to the <code>MaxHistoryTokens × 4</code> budget (exact fit kept, oversized message dropped); role mapping; final context-grounded question; <code>ToCitations</code> grouping, best-distance relevance, keyword fallback 0.5, sort order</td></tr>
+          <tr><td><code>LogBufferTests</code></td><td>Empty buffer; entries numbered from 1 in order; only entries after a sequence; caught-up reader gets nothing; a reader past the 1000-entry capacity gets the oldest still held; a resume point past the newest (API restart) gets everything held; concurrent appends keep sequences unique and contiguous; an appended entry's own sequence is ignored.</td></tr>
         </tbody>
       </table></div>
 
-      <h2>Frontend suite</h2>
-      <ul>
-        <li><code>matchPath.test.ts</code> — static and parameterised routes, rejecting paths that differ in segments or length.</li>
-        <li><code>ChatEvent.test.ts</code> — <code>parseChatEvents</code>: one or several complete frames, an unfinished tail completed on the next read (including a frame split mid-JSON), malformed frames skipped without losing their neighbours, frames without the <code>data:</code> prefix ignored, an empty buffer, and <code>done</code>/<code>error</code> events round-tripping every field.</li>
-        <li>Tested logic lives in plain <code>.ts</code> modules with relative <code>.ts</code> imports; hooks and components are not tested, because that would need a DOM test framework (the heaviest dev dependency in the project for very few tests).</li>
-      </ul>
+      <h2>Frontend</h2>
+      <p>The Angular app (<code>src/Frontend/document-rag-web</code>) has no tests yet. Its best candidates are the pure modules: <code>shared/markdown.ts</code>, <code>core/chat-events.ts</code>, the upload checks in <code>documents/documents-store.ts</code>, <code>logs/log-levels.ts</code> and <code>logs/log-filters.ts</code>.</p>
 
       <h2>What is deliberately not covered</h2>
       <ul>

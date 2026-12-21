@@ -1,24 +1,18 @@
-# Only Postgres runs in Docker. The API self-migrates its schema on startup (EF Core)
-# and is run directly (`dotnet run` in src/Backend/Document-Rag.Api), the frontend via
-# `npm run dev` in src/Frontend/document-rag-ui, and Ollama natively on the host at
-# localhost:11434 — see Documentation/06-persistence-and-infra.md.
 services:
   postgres:
-    image: pgvector/pgvector:pg16
-    # HNSW scans return at most hnsw.ef_search rows (default 40), which would cap the TopK*5 hybrid
-    # candidates and scan mode's 2000-hit ceiling. Iterative scan (pgvector >= 0.8) keeps scanning until
-    # the LIMIT is met. Re-pull the image (`docker compose pull`) if it was fetched before 0.8.
+    image: pgvector/pgvector:pg19
+    # Without these, an HNSW scan returns at most 40 rows, capping hybrid search and scan mode.
     command: ["postgres", "-c", "hnsw.ef_search=200", "-c", "hnsw.iterative_scan=relaxed_order"]
     environment:
       POSTGRES_DB: document_rag
       POSTGRES_USER: postgres
-      # Read from the git-ignored .env file (see .env.example); there is no default on purpose.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env - see .env.example}
     ports:
-      # Localhost only: the database must not be reachable from the network.
       - "127.0.0.1:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18+ keeps data in /var/lib/postgresql/<major>/docker. One volume per major:
+      # a new major can't open an older one's data.
+      - postgres19_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -26,4 +20,4 @@ services:
       start_period: 10s
 
 volumes:
-  postgres_data:
+  postgres19_data:

@@ -1,4 +1,5 @@
-using System.Text.Json;
+using System.Net.ServerSentEvents;
+using System.Runtime.CompilerServices;
 using Document_Rag.Services.Logging;
 using Document_Rag.Services.Models.Logging;
 
@@ -6,42 +7,53 @@ namespace Document_Rag.Api.Endpoints;
 
 public static class LogEndpoints
 {
+    /// <summary>How often an open stream checks the buffer for new entries.</summary>
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
+
     public static void MapLogEndpoints(this WebApplication app)
     {
-        app.MapGet("/logs/stream", async (LogBroadcaster broadcaster, HttpResponse response, HttpContext ctx) =>
+        // SSE of entries logged from the moment the client connects. Each event's id is the entry's
+        // Sequence: a reconnecting EventSource sends Last-Event-ID and resumes where it left off; a client
+        // opening a fresh connection itself can pass ?since= for the same effect.
+        app.MapGet("/logs/stream", (LogBuffer buffer, HttpRequest request, long? since, CancellationToken cancellationToken) =>
         {
-            response.Headers.ContentType = "text/event-stream";
-            response.Headers.CacheControl = "no-cache";
-            response.Headers.Connection = "keep-alive";
-
-            var cancellationToken = ctx.RequestAborted;
-            try
-            {
-                foreach (var entry in broadcaster.Recent())
-                    await WriteEvent(response, entry, cancellationToken);
-                await response.Body.FlushAsync(cancellationToken);
-
-                var (reader, subscription) = broadcaster.Subscribe();
-                using (subscription)
-                {
-                    await foreach (var entry in reader.ReadAllAsync(cancellationToken))
-                    {
-                        await WriteEvent(response, entry, cancellationToken);
-                        await response.Body.FlushAsync(cancellationToken);
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-            return Results.Empty;
-        });
-
-        app.MapGet("/logs", (LogBroadcaster broadcaster, long since = 0) =>
-        {
-            var (entries, cursor) = broadcaster.Since(since);
-            return Results.Ok(new { cursor, entries });
+            var after = long.TryParse(request.Headers["Last-Event-ID"], out var lastEventId)
+                ? lastEventId
+                : since ?? buffer.LatestSequence;
+            return TypedResults.ServerSentEvents(StreamLogsAsync(buffer, after, cancellationToken));
         });
     }
 
-    private static Task WriteEvent(HttpResponse response, LogEntry entry, CancellationToken cancellationToken) =>
-        response.WriteAsync($"data: {JsonSerializer.Serialize(entry, JsonSerializerOptions.Web)}\n\n", cancellationToken);
+    private static async IAsyncEnumerable<SseItem<LogEntry>> StreamLogsAsync(
+        LogBuffer buffer, long after, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            // A client disconnect cancels the wait for the buffer or the delay; either way the stream just ends.
+            IReadOnlyList<LogEntry> entries;
+            try
+            {
+                entries = await buffer.GetEntriesAfterAsync(after, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                yield break;
+            }
+
+            foreach (var entry in entries)
+            {
+                after = entry.Sequence;
+                yield return new SseItem<LogEntry>(entry) { EventId = entry.Sequence.ToString() };
+            }
+
+            try
+            {
+                await Task.Delay(PollInterval, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                yield break;
+            }
+        }
+    }
 }

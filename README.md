@@ -1,9 +1,11 @@
-# Document-Rag
+<h1 align="center">
+  <img src="docs/assets/banner.svg" width="100%" alt="Document-Rag: ask your documents, get answers that cite their sources" />
+</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white" alt=".NET 11" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL + pgvector" />
+  <img src="https://img.shields.io/badge/Angular-22-DD0031?logo=angular&logoColor=white" alt="Angular 22" />
+  <img src="https://img.shields.io/badge/PostgreSQL-19%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL + pgvector" />
   <img src="https://img.shields.io/badge/Ollama-local%20LLM-000000?logo=ollama&logoColor=white" alt="Ollama" />
   <img src="https://img.shields.io/badge/status-active%20development-yellow" alt="Status" />
 </p>
@@ -62,7 +64,7 @@
 
 ```mermaid
 flowchart LR
-    Browser["React SPA<br/>(chat, documents, logs, health)"] -->|HTTP + SSE| API["ASP.NET Core minimal API"]
+    Browser["Angular SPA<br/>(chat, documents, logs, health)"] -->|HTTP + SSE| API["ASP.NET Core minimal API"]
     API --> SVC["Services layer<br/>ingestion · chunking · enrichment · hybrid search · scan · chat"]
     SVC --> DB[(Postgres + pgvector)]
     SVC --> Ollama["Ollama<br/>qwen3-embedding:4b (embed) · qwen3.5:9b-mlx (chat) · qwen3.5:4b-mlx (summaries)"]
@@ -77,14 +79,14 @@ Full design write-up, including the trade-offs behind each choice, lives in
 | Layer | Stack |
 |---|---|
 | Backend | .NET 11, ASP.NET Core minimal APIs, EF Core, Npgsql, `Pgvector.EntityFrameworkCore`, `Microsoft.Extensions.AI` + `Microsoft.Agents.AI` + OllamaSharp, Serilog; NuGet versions in `Directory.Packages.props` |
-| Frontend | React 19, Vite 8 (React Compiler), TypeScript 7, Tailwind CSS v4, shadcn/ui, `react-markdown` + `rehype-highlight`, in-house router |
-| Data | PostgreSQL 16 + pgvector (HNSW cosine indexes) |
+| Frontend | Angular 22 (zoneless, signals, signal forms, `httpResource`), plain SCSS, no third-party runtime packages (in-house Markdown renderer, icons, toasts) |
+| Data | PostgreSQL 19 + pgvector (`pgvector/pgvector:pg19`, HNSW cosine indexes) |
 | LLM/Embeddings | Ollama, local — `qwen3-embedding:4b` (1536-dim), `qwen3.5:9b-mlx` (chat), `qwen3.5:4b-mlx` (document summaries and facts) |
-| Tests / CI | xUnit v3, `node --test`, GitHub Actions |
+| Tests / CI | xUnit v3, GitHub Actions |
 
 ## Quick start
 
-**Prerequisites:** .NET 11 SDK, Node 22.18+ (24 LTS recommended), Docker, [Ollama](https://ollama.com) installed
+**Prerequisites:** .NET 11 SDK, Node 22.22.3+, 24.15+ or 26+ (what Angular 22 requires), Docker, [Ollama](https://ollama.com) installed
 and running.
 
 ```bash
@@ -105,9 +107,9 @@ cd src/Backend/Document-Rag.Api
 dotnet run
 
 # 4. Run the frontend, in a separate terminal
-cd src/Frontend/document-rag-ui
+cd src/Frontend/document-rag-web
 npm install
-npm run dev
+npm start
 ```
 
 The `-mlx` models are built for Apple silicon; on other hardware, pull the builds without that suffix
@@ -116,6 +118,14 @@ and change the names in the settings files. `appsettings.Development.json` overr
 
 The schema is a single regenerated migration, so a database created by an earlier version does not
 upgrade in place. `docker compose down -v` deletes it, **including all documents and chats**.
+
+The database runs PostgreSQL 19 from the `pgvector/pgvector:pg19` image (the official `postgres:19`
+image with pgvector added). Its data lives in the `postgres19_data`
+volume. A new Postgres major version can't open an older one's data, so a database from before
+the move to 19 (the `postgres_data` volume, PostgreSQL 16) is not picked up. Start fresh and
+re-upload your documents, or dump the old database with the old image (`pg_dump`) and restore it
+into the new one. `docker volume rm document-rag_postgres_data` removes the old volume once you
+no longer need it.
 
 Postgres applies `POSTGRES_PASSWORD` only when it creates the database. To change the password of an
 existing one, keeping its data, start it and run
@@ -139,12 +149,12 @@ thresholds, etc.) live in `src/Backend/Document-Rag.Api/appsettings.json`.
 ```
 src/
   Backend/
-    Document-Rag.Api/         ASP.NET Core host — Program.cs, endpoints, DI wiring, DTOs
+    Document-Rag.Api/         ASP.NET Core host — Program.cs, endpoints, DI wiring, DTOs, the Serilog sink behind the live log stream
     Document-Rag.Services/     Feature folders (chat, ingestion, retrieval, scan, ...), Models/, Infrastructure/ (entities, EF Core, migrations)
-    Document-Rag.Tests/        xUnit tests for the pure logic (chunking, prompt building)
+    Document-Rag.Tests/        xUnit tests for the pure logic (chunking, prompt building, log buffer)
     Directory.Packages.props   Central NuGet package versions for all three projects
   Frontend/
-    document-rag-ui/           React + Vite SPA — pages/, components/, hooks/, services/ (API calls), lib/ (router, theme, utils)
+    document-rag-web/          Angular SPA — core/ (API clients, stores), chat/, documents/, logs/, health/, shell/, shared/
 docker-compose.yml            Postgres + pgvector (only; API/frontend run locally, Ollama on host)
 Documentation/                 Architecture docs (Markdown)
 docs/                          Single-page HTML guide (served by GitHub Pages)

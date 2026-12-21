@@ -19,7 +19,7 @@ msbuild.wrn
 *.nupkg
 *.snupkg
 
-# ---------- Node / React / JS / TypeScript ----------
+# ---------- Node / Angular / JS / TypeScript ----------
 node_modules/
 dist/
 dist-ssr/

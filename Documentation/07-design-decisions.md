@@ -217,23 +217,26 @@ re-uploading documents, not a config change.
 
 ## Tests cover pure logic only
 
-**Chosen:** xUnit for chunking and prompt building, `node --test` for the frontend's SSE
-parser and route matcher; no in-memory database fakes.
+**Chosen:** xUnit for chunking, prompt building and the log buffer; no in-memory database
+fakes. The Angular frontend has no tests yet.
 
 An in-memory EF provider cannot run `tsvector` or pgvector operators, so a test using it
 would pass while proving nothing. Postgres-backed search has to be checked against the real
 database. Cost: SQL queries, the ingestion service, scan orchestration and the chat service
 have no automated tests today. See [09-testing.md](09-testing.md).
 
-## Frontend: in-house router and native inputs vs. routing/UI libraries
+## Frontend: Angular built-ins and small in-house pieces vs. UI libraries
 
-**Chosen:** a small History-API router built on `useSyncExternalStore` (`lib/router.ts`: `usePathname`, `navigate`;
-`components/Link.tsx`; `lib/matchPath.ts` with a `node:test` check), a native
-`<input type="file">` plus drag events for uploads, and the app's own `ThemeProvider`.
-**Alternative considered:** `react-router`, `react-dropzone` and `next-themes` (all
-previously installed).
+**Chosen:** Angular 22 (zoneless, signals, signal forms, `httpResource`) with plain SCSS, and
+in-house code for what a library would usually provide: Markdown rendering
+(`shared/markdown.ts`), icons, toasts, the confirm dialog (native `<dialog>`), the upload drop
+zone (native `<input type="file">` plus drag events) and the theme switch.
+**Alternative considered:** Angular Material or Tailwind for styling, and packages such as
+`marked`/`ngx-markdown` with a syntax highlighter for replies. (The app replaced a React UI
+built on Tailwind, shadcn/ui and `react-markdown`.)
 
 | | Pros | Cons |
 |---|---|---|
-| In-house / native (chosen) | Entry chunk dropped from 522 kB to 432 kB. The app has a handful of flat routes, so a full router's loaders, nested layouts and data APIs went unused. Fewer dependencies to upgrade and audit. Fixed a real bug: `next-themes`' provider was never mounted, so toasts ignored the theme toggle; the toaster now reads the app's own provider. | No nested routes, route loaders, scroll restoration or blockers — anything beyond path matching has to be written by hand. Drag-and-drop edge cases (e.g. directory drops, MIME sniffing) that `react-dropzone` handles are not covered. |
-| Libraries | Batteries included, well-documented, familiar to other developers. | Bundle weight and upgrade churn for features this app doesn't use. |
+| Built-ins + in-house (chosen) | No runtime dependencies beyond Angular, RxJS and tslib, so nothing else to upgrade or audit. The Markdown renderer escapes every character before it builds any tag and allows only safe link schemes, so it is safe by construction (Angular's sanitizer runs on top). Signals and zoneless change detection keep state simple and updates cheap; every page is a lazy chunk. | Markdown covers what the model writes (headings, emphasis, code, lists, tables, quotes, links), not all of CommonMark; there is no syntax colouring in code blocks. Components a UI kit would supply (menus, tooltips, focus traps) have to be written and kept accessible by hand. |
+| Libraries | Complete, well-tested Markdown and components; familiar to other developers. | Bundle weight, upgrade churn and, for HTML-producing Markdown packages, a sanitising step to get right. |
+

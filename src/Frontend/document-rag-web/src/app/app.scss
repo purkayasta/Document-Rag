@@ -1,0 +1,71 @@
+.layout {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  height: 100dvh;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.outlet {
+  flex: 1;
+  min-height: 0;
+}
+
+.topbar,
+.scrim {
+  display: none;
+}
+
+@media (max-width: 52rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    width: min(var(--sidebar-width), 85vw);
+    transform: translateX(-100%);
+    // Hidden (not just moved off-screen) once the slide-out ends, so Tab and screen readers skip it.
+    visibility: hidden;
+    transition:
+      transform 0.2s ease,
+      visibility 0s 0.2s;
+    box-shadow: var(--shadow-pop);
+  }
+
+  .drawer-open {
+    .sidebar {
+      transform: none;
+      visibility: visible;
+      transition: transform 0.2s ease;
+    }
+    .scrim {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgb(10 14 20 / 0.4);
+    }
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 3rem;
+    padding: 0 0.6rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+  }
+
+  .topbar-title {
+    font-weight: 600;
+  }
+}

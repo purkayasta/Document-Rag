@@ -1,0 +1,64 @@
+<div class="brand">
+  <app-brand-mark />
+  <span class="name">Document Rag</span>
+</div>
+
+<button type="button" class="new-chat" (click)="startNewChat()">
+  <app-icon name="plus" [size]="17" />
+  New chat
+</button>
+
+<nav class="conversations" aria-label="Conversations">
+  @if (store.loading()) {
+    @for (row of [1, 2, 3, 4]; track row) {
+      <div class="skeleton row-skeleton"></div>
+    }
+  } @else {
+    @for (session of store.sessions(); track session.id) {
+      <app-session-item
+        [session]="session"
+        [active]="session.id === activeSessionId()"
+        (selected)="navigated.emit()"
+        (renamed)="store.renameSession(session.id, $event)"
+        (deleteRequested)="askToDelete(session)"
+      />
+    } @empty {
+      <p class="empty">Your conversations will show up here.</p>
+    }
+    @if (store.hasMore()) {
+      <button type="button" class="btn ghost small more" (click)="store.loadMoreSessions()">
+        Show older conversations
+      </button>
+    }
+  }
+</nav>
+
+<nav class="tools" aria-label="Workspace">
+  <a routerLink="/documents" routerLinkActive="active" (click)="navigated.emit()">
+    <app-icon name="file" [size]="17" /> Documents
+  </a>
+  <a routerLink="/logs" routerLinkActive="active" (click)="navigated.emit()">
+    <app-icon name="logs" [size]="17" /> Logs
+  </a>
+  <a routerLink="/health" routerLinkActive="active" (click)="navigated.emit()">
+    <app-icon name="pulse" [size]="17" /> Health
+  </a>
+  <button
+    type="button"
+    (click)="theme.cyclePreference()"
+    [attr.aria-label]="themeLabel() + ' — switch theme'"
+  >
+    <app-icon [name]="themeIcon()" [size]="17" /> {{ themeLabel() }}
+  </button>
+</nav>
+
+<app-confirm-dialog
+  [(open)]="confirmOpen"
+  heading="Delete conversation?"
+  [body]="
+    '“' +
+    (pendingDelete()?.title ?? '') +
+    '” and all of its messages will be deleted. This can’t be undone.'
+  "
+  (confirmed)="deletePendingSession()"
+/>
