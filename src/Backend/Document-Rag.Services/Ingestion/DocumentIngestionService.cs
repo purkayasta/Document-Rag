@@ -167,7 +167,16 @@ public sealed class DocumentIngestionService(
         foreach (var old in superseded)
         {
             logger.LogInformation("Replaced document {DocumentId} ({FileName}) with a newer upload", old.Id, old.FileName);
-            fileStorage.Delete(old.StoredPath);
+
+            try
+            {
+                fileStorage.Delete(old.StoredPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The new version is already committed; a stuck old file must not fail the ingestion.
+                logger.LogWarning(ex, "Could not delete superseded file for document {DocumentId} ({StoredPath})", old.Id, old.StoredPath);
+            }
         }
     }
 
