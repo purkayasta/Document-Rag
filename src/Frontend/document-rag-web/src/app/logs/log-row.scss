@@ -1,0 +1,203 @@
+// Colours come from the console's --lvl-* and --con-* variables set on the logs page.
+:host {
+  --lvl: var(--lvl-verbose);
+
+  display: block;
+  border-left: 3px solid transparent;
+
+  &:hover {
+    background: var(--con-hover);
+  }
+  &.open {
+    background: var(--con-hover);
+  }
+}
+
+:host([data-level='debug']) {
+  --lvl: var(--lvl-debug);
+}
+:host([data-level='information']) {
+  --lvl: var(--lvl-information);
+}
+:host([data-level='warning']) {
+  --lvl: var(--lvl-warning);
+  border-left-color: var(--lvl);
+}
+:host([data-level='error']) {
+  --lvl: var(--lvl-error);
+  border-left-color: var(--lvl);
+  background: color-mix(in srgb, var(--lvl) 7%, transparent);
+  .msg {
+    color: var(--lvl);
+  }
+}
+:host([data-level='fatal']) {
+  --lvl: var(--lvl-fatal);
+  border-left-color: var(--lvl);
+  background: color-mix(in srgb, var(--lvl) 12%, transparent);
+  .msg {
+    color: var(--lvl);
+    font-weight: 600;
+  }
+}
+:host([data-level='verbose']),
+:host([data-level='debug']) {
+  .msg {
+    color: var(--con-dim);
+  }
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 1rem 6.6rem 2.4rem 10rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.14rem 0.9rem 0.14rem 0.5rem;
+}
+
+.toggle {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  color: var(--con-dim);
+  transition: transform 0.12s;
+
+  &[aria-expanded='true'] {
+    transform: rotate(90deg);
+    color: var(--con-ink);
+  }
+}
+
+time {
+  color: var(--con-dim);
+  white-space: nowrap;
+}
+
+.lvl {
+  font-weight: 700;
+  color: var(--lvl);
+}
+
+.cat {
+  overflow: hidden;
+  color: var(--con-dim);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--con-ink);
+    text-decoration: underline;
+  }
+}
+
+.msg {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+// A property value inside the message: tinted so the structure reads at a glance, clickable to filter.
+.val {
+  padding: 0 0.15rem;
+  border-radius: 3px;
+  background: var(--con-value-bg);
+  color: var(--con-value);
+
+  &:hover {
+    outline: 1px solid var(--con-value);
+  }
+}
+
+.exc-hint {
+  color: var(--lvl-error);
+  font-size: 0.72rem;
+}
+
+.details {
+  padding: 0.35rem 0.9rem 0.7rem 2.1rem;
+}
+
+.props {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.15rem 1rem;
+  margin: 0;
+
+  div {
+    display: contents;
+  }
+  dt {
+    color: var(--con-dim);
+  }
+  dd {
+    display: flex;
+    gap: 0.75rem;
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+
+    &:hover .filter-actions {
+      opacity: 1;
+    }
+  }
+}
+
+.filter-actions {
+  display: inline-flex;
+  gap: 0.25rem;
+  opacity: 0;
+
+  button {
+    padding: 0 0.35rem;
+    border: 1px solid var(--con-rule);
+    border-radius: 4px;
+    color: var(--con-dim);
+    line-height: 1.3;
+
+    &:hover,
+    &:focus-visible {
+      border-color: var(--con-value);
+      color: var(--con-ink);
+    }
+  }
+  &:focus-within {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  .filter-actions {
+    opacity: 1;
+  }
+}
+
+.exception {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.25);
+  color: var(--con-ink);
+  font: inherit;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+@media (max-width: 52rem) {
+  .line {
+    grid-template-columns: 1rem 5.2rem 2.2rem minmax(0, 1fr);
+    gap: 0.45rem;
+  }
+  .cat {
+    display: none;
+  }
+}
