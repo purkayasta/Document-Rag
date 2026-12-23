@@ -1,0 +1,74 @@
+@if (chat.loading()) {
+  <div class="thread">
+    <div class="column">
+      <div class="skeleton" style="height: 2.6rem; width: 45%; margin-left: auto"></div>
+      <div class="skeleton" style="height: 6rem; width: 90%"></div>
+      <div class="skeleton" style="height: 2.6rem; width: 35%; margin-left: auto"></div>
+    </div>
+  </div>
+} @else if (isEmpty()) {
+  <div class="welcome">
+    <app-welcome-art class="welcome-art" />
+    <h1>What do you want to find in your documents?</h1>
+    <p>
+      Answers come from the files you’ve uploaded, with the sources listed under each reply. Switch
+      to <strong>Scan all</strong> for questions like “how many” or “list every”.
+    </p>
+    <app-composer
+      class="welcome-composer"
+      [blockedReason]="starting() ? 'Starting the conversation…' : blockedReason()"
+      (send)="onSend($event)"
+    />
+  </div>
+} @else {
+  <div class="thread" #scroller (scroll)="onScroll()">
+    <div class="column messages">
+      @for (message of chat.messages(); track message.id) {
+        <app-message [message]="message" />
+      }
+    </div>
+  </div>
+
+  <div class="dock">
+    <div class="column">
+      @if (!following()) {
+        <button type="button" class="btn small jump" (click)="jumpToLatest()">
+          <app-icon name="arrowDown" [size]="15" /> Latest
+        </button>
+      }
+
+      @if (chat.scanProgress(); as progress) {
+        <div class="notice" role="status">
+          <span
+            >Checked {{ progress.checked | number }} of
+            {{ progress.total | number }} documents</span
+          >
+          <progress [value]="progress.checked" [max]="progress.total || 1"></progress>
+        </div>
+      }
+
+      @if (chat.failedContent()) {
+        <div class="notice failed" role="alert">
+          <app-icon name="alert" [size]="16" />
+          <span>The reply failed, so the question wasn’t saved.</span>
+          <button
+            type="button"
+            class="btn small"
+            [disabled]="blockedReason() !== null"
+            (click)="chat.retryFailedMessage()"
+          >
+            <app-icon name="retry" [size]="14" /> Send again
+          </button>
+        </div>
+      }
+
+      <app-composer
+        [busy]="chat.sending()"
+        [blockedReason]="blockedReason()"
+        placeholder="Ask a follow-up"
+        (send)="onSend($event)"
+        (stop)="chat.stopReply()"
+      />
+    </div>
+  </div>
+}

@@ -19,7 +19,7 @@ and the retrieval mechanics underneath. A message is sent in one of two modes: *
 | `TurnContext` | Rendered context text + chunks; `ToCitations()` groups them into per-document citations |
 | `AIAgent` (singleton) | `Microsoft.Agents.AI` agent over the provider's chat client, built once in `ServiceCollectionExtensions` with the static instructions and `MaxOutputTokens` |
 | `DocumentScanService` (`IDocumentScanService`) | Scan-mode orchestration, with `ScanCandidateGrouper`, `ScanQuestionClassifier`, `ScanVerifier` and `ScanResultBuilder` |
-| `SessionService` / `ISessionCache` | Persists messages, caches the session entity and its per-session message list (see [06-persistence-and-infra.md](06-persistence-and-infra.md#caching)); also generates session titles |
+| `SessionService` | Reads and persists sessions and messages; also generates session titles |
 
 ## Search mode
 
@@ -34,7 +34,7 @@ sequenceDiagram
     participant AI as AIAgent (Microsoft.Agents.AI)
 
     U->>CS: POST /sessions/{id}/messages { content, mode: search }
-    CS->>SS: GetMessagesAsync (cached prior messages)
+    CS->>SS: GetMessagesAsync (prior messages)
     CS->>RS: RetrieveAsync(question)
     RS->>RS: embed question (query prefix)
     RS->>PG: vector search (TopK x 5 candidates)
@@ -61,6 +61,10 @@ The user's question is written to the database **only once the turn succeeds** (
 with the answer, or with the canned no-context reply). A failed or cancelled stream leaves
 nothing behind — the endpoint emits an SSE `error` event (or just stops on disconnect),
 and a retry from the client doesn't duplicate the question.
+
+An answer whose cited documents have all since been deleted or replaced stays in the
+transcript, but `PromptBuilder` leaves it, and its question, out of the history sent to the
+model. An answer that still cites at least one available document stays in the history.
 
 ### Hybrid retrieval
 
@@ -161,8 +165,7 @@ flowchart TD
   when retrieval comes up empty.
 - **Conversation history lives only in the `Messages` table.** There is no persisted
   agent/thread object — every turn creates a fresh agent session and manually replays a
-  character-budget-trimmed slice of prior messages (read through the in-process session
-  cache). Retrieved chunks are appended only to the *current* turn's prompt and never
+  character-budget-trimmed slice of prior messages. Retrieved chunks are appended only to the *current* turn's prompt and never
   written back into history, so stale context can't accumulate across turns.
 - **Retrieval is global, not session-scoped.** A question in any conversation searches
   the entire document corpus; sessions only group the conversation transcript.
@@ -185,8 +188,7 @@ stripped of quotes/markdown and trailing punctuation, capped at 100 chars, and s
 ## Configuration — `Rag:` and `Ai:`
 
 Values below are those in the shipped `appsettings.json`; where the code default (`RagOptions`,
-`AiOptions`) differs, it is noted. `appsettings.Development.json` overrides them when the API runs
-in Development. Thinking is switched off for every chat call (`OllamaAiProvider`).
+`AiOptions`) differs, it is noted. Thinking is switched off for every chat call (`OllamaAiProvider`).
 
 | Key | Default | Effect |
 |---|---|---|

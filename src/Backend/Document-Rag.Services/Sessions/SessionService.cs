@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Document_Rag.Services.Infrastructure;
 using Document_Rag.Services.Infrastructure.Entities;
 using Document_Rag.Services.Models;
@@ -44,7 +45,7 @@ public interface ISessionService
     Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default);
 }
 
-public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, IChatClient chatClient, ILogger<SessionService> logger) : ISessionService
+public sealed class SessionService(AppDbContext db, IChatClient chatClient, ILogger<SessionService> logger) : ISessionService
 {
     private const int MinMessagesForTitle = 4;
     private const int MaxTitleMessageChars = 500;
@@ -64,7 +65,6 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
         var session = new Session();
         db.Sessions.Add(session);
         await db.SaveChangesAsync(cancellationToken);
-        sessionCache.SetSession(session);
 
         logger.LogInformation("Created session {SessionId} ({SessionName})", session.Id, session.Title);
         return session;
@@ -97,10 +97,10 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
 
     public async Task<Session?> GetSessionWithMessagesAsync(long sessionId, CancellationToken cancellationToken = default)
     {
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
+        var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
         if (session is null) return null;
 
-        session.Messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
+        session.Messages = await LoadMessagesFromDbAsync(sessionId, cancellationToken);
         return session;
     }
 
@@ -111,7 +111,6 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
 
         session.Title = title.Trim();
         await db.SaveChangesAsync(cancellationToken);
-        sessionCache.SetSession(session);
 
         logger.LogInformation("Renamed session {SessionId} ({SessionName})", session.Id, session.Title);
         return session;
@@ -160,7 +159,6 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
         var sessionName = session.Title;
         db.Sessions.Remove(session);
         await db.SaveChangesAsync(cancellationToken);
-        sessionCache.Invalidate(sessionId);
 
         logger.LogInformation("Deleted session {SessionId} ({SessionName})", sessionId, sessionName);
         return true;
@@ -168,18 +166,15 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
 
     public async Task<IReadOnlyList<Message>?> GetMessagesAsync(long sessionId, CancellationToken cancellationToken = default)
     {
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
-        if (session is null) return null;
+        if (!await SessionExistsAsync(sessionId, cancellationToken)) return null;
 
-        return await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
+        return await LoadMessagesFromDbAsync(sessionId, cancellationToken);
     }
 
     public async Task<Message> AddMessageAsync(long sessionId, MessageRole role, string content,
         int? promptTokens = null, int? completionTokens = null, IReadOnlyList<CitationInput>? citations = null,
         int? searchTokens = null, CancellationToken cancellationToken = default)
     {
-        var messages = await sessionCache.GetOrLoadMessagesAsync(sessionId, () => LoadMessagesFromDbAsync(sessionId, cancellationToken));
-
         var message = new Message
         {
             SessionId = sessionId,
@@ -190,17 +185,24 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
             SearchTokens = searchTokens
         };
         if (citations is { Count: > 0 })
-        {
-            message.Citations = [.. citations.Select(c => new MessageCitation { DocumentId = c.DocumentId, FileName = c.FileName, Relevance = c.Relevance })];
-        }
-        messages.Add(message);
+            message.Citations = await BuildCitationsAsync(citations, cancellationToken);
 
-        var session = await sessionCache.GetOrLoadSessionAsync(sessionId, () => LoadSessionFromDbAsync(sessionId, cancellationToken));
-        if (session is not null) db.Update(session);
+        // Only the session row and the new message are written; earlier messages are never loaded for writing.
+        var session = await db.Sessions.FindAsync([sessionId], cancellationToken);
+        if (session is not null) session.UpdatedAt = DateTime.UtcNow;
 
         db.Messages.Add(message);
-        await db.SaveChangesAsync(cancellationToken);
-        if (session is not null) sessionCache.SetSession(session);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation }
+                                           && message.Citations.Any(c => c.DocumentId is not null))
+        {
+            // A cited document was deleted or replaced after BuildCitationsAsync looked: drop the dead links and save again.
+            if (!await DropMissingDocumentLinksAsync(message.Citations, cancellationToken)) throw;
+            await db.SaveChangesAsync(cancellationToken);
+        }
 
         return message;
     }
@@ -208,8 +210,44 @@ public sealed class SessionService(AppDbContext db, ISessionCache sessionCache, 
     public Task<bool> SessionExistsAsync(long sessionId, CancellationToken cancellationToken = default) =>
         db.Sessions.AnyAsync(s => s.Id == sessionId, cancellationToken);
 
-    private Task<Session?> LoadSessionFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
-        db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
+    // A document can be deleted or replaced while its answer is being generated: keep the file name, drop the dead link.
+    private async Task<List<MessageCitation>> BuildCitationsAsync(IReadOnlyList<CitationInput> citations, CancellationToken cancellationToken)
+    {
+        var existingIds = await GetExistingDocumentIdsAsync(citations.Select(c => c.DocumentId), cancellationToken);
+
+        return [.. citations.Select(c => new MessageCitation
+        {
+            DocumentId = existingIds.Contains(c.DocumentId) ? c.DocumentId : null,
+            FileName = c.FileName,
+            Relevance = c.Relevance
+        })];
+    }
+
+    // Returns true when at least one link pointed at a document that no longer exists and was cleared.
+    private async Task<bool> DropMissingDocumentLinksAsync(IEnumerable<MessageCitation> citations, CancellationToken cancellationToken)
+    {
+        var linked = citations.Where(c => c.DocumentId is not null).ToList();
+        var existingIds = await GetExistingDocumentIdsAsync(linked.Select(c => c.DocumentId), cancellationToken);
+
+        var dropped = false;
+        foreach (var citation in linked.Where(c => !existingIds.Contains(c.DocumentId)))
+        {
+            citation.DocumentId = null;
+            dropped = true;
+        }
+
+        return dropped;
+    }
+
+    private async Task<HashSet<long?>> GetExistingDocumentIdsAsync(IEnumerable<long?> documentIds, CancellationToken cancellationToken)
+    {
+        var ids = documentIds.ToList();
+        return [.. await db.Documents
+            .AsNoTracking()
+            .Where(d => ids.Contains((long?)d.Id))
+            .Select(d => (long?)d.Id)
+            .ToListAsync(cancellationToken)];
+    }
 
     private Task<List<Message>> LoadMessagesFromDbAsync(long sessionId, CancellationToken cancellationToken) =>
         db.Messages

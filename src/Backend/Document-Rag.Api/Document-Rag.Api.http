@@ -26,6 +26,11 @@ Accept: application/json
 GET {{Document_Rag.Api_HostAddress}}/documents?page=2&pageSize=10
 Accept: application/json
 
+### List documents as a background status poll — X-Poll: true makes the request's log line System instead of Application (what the Documents page sends while files are processing)
+GET {{Document_Rag.Api_HostAddress}}/documents
+X-Poll: true
+Accept: application/json
+
 ### Get a single document (poll its processing status / error)
 GET {{Document_Rag.Api_HostAddress}}/documents/1
 Accept: application/json
@@ -94,12 +99,12 @@ POST {{Document_Rag.Api_HostAddress}}/sessions/1/title
 ### Delete a session (cascades messages)
 DELETE {{Document_Rag.Api_HostAddress}}/sessions/1
 
-### Live log stream (SSE) — backfills the recent buffer, then streams new entries
+### Live log stream (SSE) — replays the in-memory buffer (newest 1000 entries), then streams new entries live; each event id is the entry's sequence. Opens with a named `ready` event and sends a `heartbeat` event after 15 s without entries (both data: null, no id). Each entry has the rendered message, the message split into text and property-value segments, every property's raw value, and a group (Application or System)
 GET {{Document_Rag.Api_HostAddress}}/logs/stream
 Accept: text/event-stream
 
-### Poll logs since a cursor — returns { cursor, entries }
-GET {{Document_Rag.Api_HostAddress}}/logs?since=0
-Accept: application/json
+### Resume the log stream after sequence 120 (same as a reconnect sending Last-Event-ID: 120)
+GET {{Document_Rag.Api_HostAddress}}/logs/stream?since=120
+Accept: text/event-stream
 
 ###

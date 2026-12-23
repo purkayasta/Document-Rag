@@ -1,197 +1,211 @@
 # Frontend
 
-`src/Frontend/document-rag-ui` — a separate Vite/React project (not part of the .NET
-solution), the UI for chatting with documents, managing uploads, and observing the
-backend (logs, health).
+`src/Frontend/document-rag-web` — a separate Angular project (not part of the .NET
+solution), the UI for chatting with documents, managing uploads, and watching the backend
+(live logs, health).
 
 ## Stack
 
-- **React 19.3** + **TypeScript 7**, with a small in-house router built on the History
-  API: `src/lib/router.ts` (`usePathname` via `useSyncExternalStore` on `popstate`;
-  `navigate` = `history.pushState` + a synthetic `popstate`), `src/components/Link.tsx`
-  (an `<a>` that navigates client-side; modified/middle clicks fall through to the
-  browser), and `src/lib/matchPath.ts` for `/chat/:sessionId`-style params. It replaced
-  react-router to cut ~90 kB from the entry chunk — the app only needs path matching and
-  links, no loaders/actions/blocking.
-- **Vite 8** as the build tool, with the React Compiler enabled
-  (`reactCompilerPreset()` from `@vitejs/plugin-react`, run through `@rolldown/plugin-babel`;
-  backed by `babel-plugin-react-compiler`) — no manual `useMemo`/
-  `useCallback` idiom required for this codebase's components.
-- **Tailwind CSS v4** (`@tailwindcss/vite`) + **shadcn/ui** components (`components.json`
-  present) built on `@base-ui/react`, `class-variance-authority`, `clsx`/`tailwind-merge`.
-- `react-markdown` + `remark-gfm` + `rehype-highlight` render assistant replies (styled
-  with `@tailwindcss/typography`; `hljs-*` token colors for light and dark live in
-  `index.css`); they live in the lazily loaded `MarkdownContent` chunk.
-- Font: bundled Geist (`@fontsource-variable/geist`, imported in `index.css`), no external
-  font requests.
-- `sonner` (toasts), `lucide-react` (icons). Theming and drag-and-drop upload are
-  in-house (see [Theming](#theming) and [Documents UX](#documents-ux)) — no
-  `next-themes`/`react-dropzone`.
-- No state-management library — local component/hook state only, no Redux/Zustand/React
-  Query. Matches the app's scope: a handful of pages, no complex shared client state.
-- Lint: `oxlint` (`.oxlintrc.json`: react/typescript/oxc plugins, `rules-of-hooks` as
-  error, `only-export-components` as warn — turned off for the generated
-  `src/components/ui/**`).
+- **Angular 22.3**, standalone components only, **zoneless** change detection
+  (`provideZonelessChangeDetection()` stated explicitly in `app.config.ts`; there is no
+  `zone.js`), `ChangeDetectionStrategy.OnPush` on every component.
+- **Signals for all state**: small `signal`/`computed` stores (`core/session-store.ts`,
+  `chat/chat-store.ts`, `documents/documents-store.ts`, `logs/log-stream.ts`);
+  `httpResource` for read-only views (health, ingestion stats); **signal forms**
+  (`form()` + `[formField]`, with `required`/`maxLength`) for the message box and the
+  conversation rename box; `input()`/`output()`/`model()`/`viewChild()` for component APIs;
+  `debounced()` for the log filter; `afterRenderEffect` for scroll-follow.
+- Built-in control flow (`@if`/`@for`/`@switch`), lazy-loaded route
+  components (`loadComponent`), `withComponentInputBinding()` so `:sessionId` arrives as an
+  input, a `canMatch` guard that sends non-numeric `/chat/:id` to the not-found page.
+- **Plain SCSS** with CSS custom properties for light and dark themes — no Tailwind, no
+  Angular Material. Answers are set in a system serif (Charter/Iowan Old Style), the UI in
+  the system sans, logs and code in the system monospace; no font downloads.
+- **No third-party runtime packages** beyond Angular, RxJS and tslib. Small in-house
+  pieces instead:
+  - `shared/markdown.ts` — Markdown → HTML (headings, emphasis, inline and fenced code,
+    block quotes, nested lists, GFM tables with alignment, rules, links). All text is
+    HTML-escaped before any tag is produced; links allow only `http(s):`, `mailto:`, `/`
+    and `#`; NUL characters are stripped so the renderer's internal placeholders can't be
+    forged. Angular's sanitizer still runs on the `[innerHTML]` binding, so the renderer
+    uses classes and elements (not `style`/`data-*`, which the sanitizer strips). No
+    syntax colouring.
+  - `shared/icon.ts` — inline SVG paths.
+  - `shared/brand-mark.ts` (sidebar) and `chat/welcome-art.ts` (new-chat screen) — the
+    artwork from the README banner (`docs/assets/banner.svg`), inlined so it follows the
+    app's theme variables; `public/favicon.svg` is the mark as a favicon.
+  - `core/toast.ts` + `shared/toast-outlet.ts` — toasts.
+  - `shared/confirm-dialog.ts` — confirmations on the native `<dialog>` element.
+- `HttpClient` uses the XHR backend (`withXhr()`), because only XHR reports upload
+  progress; chat replies are a streamed POST and are read with `fetch`
+  (`core/chat-stream.ts`).
+- Formatting: Prettier (`.prettierrc`). No linter is configured.
 
 ## Scripts
 
 | Script | Command | Purpose |
 |---|---|---|
-| `npm run dev` | `vite` | Dev server on `:5173` with the `/api` proxy |
-| `npm run build` | `tsc -b && vite build` | Type-check, then production bundle to `dist/` |
-| `npm run lint` | `oxlint` | Lint |
-| `npm run preview` | `vite preview` | Serve the built bundle |
-| `npm test` | `node --test src/**/*.test.ts` | Node's built-in test runner (native TS type stripping, no test framework); `src/lib/matchPath.test.ts` and `src/services/ChatEvent.test.ts` |
+| `npm start` | `ng serve` | Dev server on `:5173` with the `/api` proxy (`proxy.conf.json`) |
+| `npm run build` | `ng build` | Production build to `dist/` (type-checks templates with `strictTemplates`) |
 
-## Routes (`src/routes.ts`)
+Initial load is about 105 kB transferred (Angular itself is most of it); each page is a
+lazy chunk of 1–8 kB transferred.
 
-`main.tsx` renders `ThemeProvider` → `RootLayout` + `Toaster`. `RootLayout` resolves the
-current route with `useCurrentRoute()` (first match in the route table, else
-`NotFoundPage`) and renders its page inside a `<Suspense>` — each page is
-`React.lazy`-loaded, so it ships as its own chunk. Pages receive `PageProps` (`params`,
-`onReplyCompleted`):
+## Routes (`src/app/app.routes.ts`)
 
-| Route | Page | Purpose |
+| Route | Component | Purpose |
 |---|---|---|
-| `/` | `ChatPage` | New/default chat |
-| `/chat/:sessionId` | `ChatPage` | A specific conversation |
-| `/documents` | `DocumentsPage` | Upload, list, delete documents |
-| `/logs` | `LogsPage` | Live backend log stream |
-| `/health` | `HealthPage` | DB / embedding / chat / enrichment model status |
-| anything else | `NotFoundPage` | "Page not found" screen with the bad path and a link back to chat |
+| `/` | `ChatPage` | New chat — the first question creates the conversation |
+| `/chat/:sessionId` | `ChatPage` | A conversation (digits only, via `canMatch`) |
+| `/documents` | `DocumentsPage` | Upload, list, retry and delete documents |
+| `/logs` | `LogsPage` | Live backend log console |
+| `/health` | `HealthPage` | Database and model status |
+| anything else | `NotFoundPage` | The bad path and a link to a new chat |
 
 ## Layout
 
 ```mermaid
 flowchart TD
-    RootLayout --> Header["Header markup (inline in RootLayout.tsx):<br/>brand, nav links, dark-mode toggle, mobile menu"]
-    RootLayout --> Sidebar["Sidebar (desktop aside / mobile Sheet drawer)<br/>New Chat button + SessionList"]
-    RootLayout --> Outlet["useCurrentRoute() → current page"]
-    Sidebar -->|useSessions, lifted to RootLayout| Outlet
+    App["App (app.ts)<br/>layout grid, mobile drawer, toasts"] --> Sidebar["Sidebar<br/>New chat, conversations, Documents / Logs / Health, theme"]
+    App --> Outlet["router-outlet → current page"]
+    Sidebar -->|SessionStore, root-provided| Outlet
 ```
 
-`useSessions` (session list state — select/rename/delete) lives at the `RootLayout`
-level, above the rendered page, and is threaded down into `Sidebar` — this is why
-renaming or deleting a session from the sidebar is reflected immediately regardless of
-which page is currently open. Its `generateTitle` is passed to pages as
-`onReplyCompleted`: after a chat reply finishes, a session still titled
-`New Conversation…` gets an LLM-generated title (`POST /sessions/{id}/title`) and the list
-refreshes. Deleting the open session navigates back to `/`.
+`SessionStore` (root-provided) holds the conversation list, so renaming or deleting in the
+sidebar shows up on every page. After a reply finishes, a conversation still titled
+`New Conversation…` gets a generated title (`POST /sessions/{id}/title`) and the list
+refreshes. Deleting the open conversation navigates to `/`. The "Document Rag" title at the
+top of the sidebar is a link to `/` (the new-chat home page).
+
+Scroll containers (`.thread` on the chat page, `.page` elsewhere) are `position: relative`, so
+absolutely positioned `.sr-only` text inside them stays inside the scroller; otherwise it is
+placed against the page and stretches it, making the outer frame scroll into blank space.
+
+Below 52rem the sidebar becomes a drawer: hidden with `visibility: hidden` when closed (so
+Tab and screen readers skip it), focus moves into it when it opens and back to the menu
+button when it closes, Escape closes it.
 
 ## Talking to the backend
 
-- `vite.config.ts` proxies `/api/*` to `http://localhost:5240` (the backend's default
-  port), stripping the `/api` prefix — so the frontend dev server never needs CORS
-  workarounds or a hardcoded absolute backend URL.
-- Most services (`healthService.ts`, `documentService.ts`, `sessionService.ts`,
-  `messageService.list`, `logService.since`) go through a shared `http()` helper in
-  `services/http.ts`, which throws with the backend's `{ error }` message on non-2xx.
-  Two exceptions besides streaming chat: `documentService.upload` uses `XMLHttpRequest`
-  (for upload progress events), and `logService.stream` uses `EventSource` on
-  `GET /api/logs/stream`.
-- `messageService.ts`'s `send(sessionId, content, mode, handlers, signal)` is the one
-  exception: it can't use `EventSource` (which only supports GET), so it issues a raw
-  `fetch(POST /api/sessions/{id}/messages)` with `{ content, mode }` and manually reads the
-  `text/event-stream` response body. The framing is a pure function, `parseChatEvents` in
-  `services/ChatEvent.ts`: it splits buffered text on `\n\n`, keeps the unfinished tail for
-  the next read, strips the `data: ` prefix and skips malformed frames. `send` then
-  dispatches each event (`token` → `onToken`, `progress` → `onProgress`, `done` → `onDone`;
-  an `error` event throws). See [03-api-reference.md](03-api-reference.md) for the exact
-  event shapes.
+- `proxy.conf.json` proxies `/api/*` to `http://localhost:5240`, stripping the prefix.
+- `core/session-api.ts` and `core/document-api.ts` wrap `HttpClient` and return promises
+  (`firstValueFrom`); `core/api-error.ts` turns any error into a readable message (the
+  API's `{ error }` body, plain text, or "the server is unreachable" for status 0).
+- `core/chat-stream.ts` posts the question with `fetch` (`EventSource` can only GET) and
+  reads the `text/event-stream` body through a `TextDecoderStream`. `parseChatEvents`
+  (`core/chat-events.ts`) splits on blank lines, keeps the unfinished tail for the next
+  read, reads only the `data:` lines of each frame, and skips malformed frames. A stream
+  that ends without a `done` event is treated as a failure (the server saves a turn only
+  when it sends `done`), and the reader is always released.
+- `logs/log-stream.ts` uses `EventSource` on `GET /api/logs/stream`.
+- See [03-api-reference.md](03-api-reference.md) for the event shapes.
 
-## Chat streaming UX (`useMessages.ts`)
+## Chat (`chat/chat-store.ts`)
 
-State is tagged with the session it belongs to, and everything the hook returns
-(`messages`, `loading`, `sending`, `failedContent`) is derived for the *current* session.
-The initial message load is cancelled on session change, and stream updates are applied
-only if their session is still the loaded one — so switching conversations mid-stream
-never shows another session's messages or leaks its tokens. `ChatPage` keys
-`MessageList` by session so its scroll-follow state resets per conversation.
+- **Messages are kept per conversation** (`Map<sessionId, Message[]>`), so a reply keeps
+  streaming into its own conversation while another one is open, and coming back shows it
+  intact. A conversation whose reply is streaming is not reloaded; every other load carries
+  a token, so an older response can't overwrite a newer one.
+- **One reply at a time.** While a reply is being written, the other conversations show
+  "Another conversation is still getting its reply." and can't send. Stop and scan
+  progress always belong to that one reply.
+- On send, the question and an empty reply placeholder are added with negative local ids.
+  Tokens and the final `done` event update the placeholder **by its id**. `done` swaps in
+  the real message id, citations and token counts.
+- An empty reply shows a typing indicator; `getFinalAnswerContent` substitutes the
+  no-context text (mirroring `PromptBuilder.NoContextAnswer`) or "The model returned an
+  empty response." so it never stays empty.
+- Failure removes the two local messages, shows a toast and a "Send again" banner. Stop
+  aborts the fetch (the backend treats it as a disconnect) and says the question wasn't
+  saved.
+- From the new-chat page, the first question creates the conversation, then sends. If the
+  reader navigates away meanwhile, nothing pulls them back; if creation fails, the typed
+  text is put back in the message box.
+- The thread follows new text while the reader is at the bottom; scrolling up shows a
+  "Latest" button.
 
-1. On `sendMessage`, the user's message and an empty placeholder assistant message are
-   appended optimistically (both with negative local IDs, before the server has
-   responded).
-2. `messageService.send`'s `onToken` callback appends streamed text to that placeholder
-   as tokens arrive — `MessageBubble.tsx` renders an empty assistant bubble as a 3-dot
-   typing indicator, then renders content through the lazily loaded `MarkdownContent`
-   (Suspense fallback: the same text as plain pre-wrapped paragraph). `MessageList`
-   auto-scrolls only while the user is near the bottom, otherwise shows a
-   "Jump to latest" button.
-3. `onDone` replaces the placeholder's local ID with the real server `messageId` and
-   attaches `citations`, `promptTokens`/`completionTokens`/`searchTokens`. `MessageBubble`
-   renders citations as source badges (filename + relevance %) below the answer, and a
-   combined token-usage footer.
-4. On failure the optimistic pair is removed, a toast is shown, and `ChatPage` shows a
-   "Message failed to send" banner with a Retry button (`retryLastMessage`).
+### Search / Scan all
 
-**Empty replies never leave a loader behind.** A `noContext` reply streams no tokens, and a
-model can also return nothing. On `done`, `getFinalAnswerContent` (in `services/ChatEvent.ts`)
-keeps whatever streamed, or else substitutes the no-context message or "The model returned an
-empty response.", so the placeholder bubble never stays an empty typing indicator. The
-no-context text mirrors `PromptBuilder.NoContextAnswer`, so a reload shows the same wording.
+The message box has two toggle buttons (`aria-pressed`): **Search** (default) and
+**Scan all**, with a hint that scan is for "how many" / "list all" questions. During a
+scan the backend sends `progress` events; the page shows "Checked 12 of 30 documents" with
+a progress bar, and the send button becomes Stop.
 
-## Search / Scan toggle and scan progress
+### Sources
 
-`MessageInput` has a Search / Scan toggle built from the existing `Button` (`aria-pressed`),
-with a one-line hint that scan is for "how many" / "list all" questions; the chosen mode is
-sent with the message and remembered with a failed send so Retry reuses it. In scan mode the
-backend sends `progress` events while it verifies documents; `useMessages` keeps them per
-session (`scanProgress`) and `ChatPage` shows a `Progress` bar ("Verified 12 of 30") with a
-Cancel button above the input. Cancel aborts the fetch (the backend treats it as a
-disconnect), removes the two local bubbles and toasts "Scan cancelled". The Cancel button
-appears with the first progress event, so it is not available during the initial search or
-classification. The result is Markdown, rendered like any answer, with citations as source
-badges.
+Each answer ends with source cards: file name, a relevance bar and percentage. A citation
+whose document was deleted shows the name struck through with "deleted". Total tokens
+(search + prompt + completion) are shown under the answer.
 
-## Documents UX
+## Documents (`documents/documents-store.ts`)
 
-`DocumentUpload.tsx` is a native `<input type="file" multiple>` inside a `<label>` plus
-`dragover`/`dragleave`/`drop` handlers on the card; files are filtered client-side to
-`.pdf`/`.docx`/`.txt`/`.md` and each is uploaded separately.
+- The drop zone is a `<label>` around a real `<input type="file" multiple>`, so it works
+  by keyboard; drag-and-drop is handled on the label. Files are checked client-side (PDF,
+  DOCX, TXT, Markdown, up to 15 MB) before upload, matching the API's own checks.
+- Each upload shows its own progress bar (XHR upload progress), then the list reloads.
+- The list pages through `/documents` ("Show more documents"). While anything is
+  `Pending` or `Processing`, an `effect` polls every 2 s (cleaned up when nothing is in
+  flight or the page closes). Every list request carries a generation number, so a slower,
+  older response never overwrites a newer one, and a poll tick is skipped while a reload is
+  still running.
+- Statuses read Queued / Indexing / Ready / Failed. Failed documents show their error and
+  a retry button (`POST /documents/{id}/retry`). Delete asks for confirmation.
+- Indexed and failed counts come from `GET /documents/stats` via `httpResource`, reloaded
+  after each list change.
 
-`DocumentsPage` → `useDocuments()` hook tracks in-flight upload progress alongside the
-persisted document list, and pages through the backend's paginated `/documents` endpoint
-(loads page 1 up front, exposes `hasMore`/`loadMore` for the rest). While any document is
-`Pending`/`Processing`, it polls for updates every 2s so status transitions show up
-without a manual refresh. `DocumentList`/`DocumentItem` render in-progress uploads (name +
-progress bar) above completed documents (status icon, hover-reveal delete),
-and a hover-reveal retry action + inline error message for `Failed` documents
-(`retryDocument` → `POST /documents/{id}/retry`). This mirrors the backend's
-sync-accept/async-process split ([04-ingestion-pipeline.md](04-ingestion-pipeline.md)) —
-the UI shows a document the moment upload completes, then reflects
-`Pending → Processing → Completed/Failed` as the backend catches up.
+## Logs (`logs/log-stream.ts`, `logs/logs-page.*`, `logs/log-row.*`)
 
-## Sessions pagination
+- Shows the server's in-memory log (the newest 1000 entries, replayed when the page opens)
+  and then new entries live, **newest first**.
+- **Application | System | All** preset (default **Application**) splits entries by their
+  server-assigned `group`: System is health checks, `/documents/stats`, the log stream, the
+  Documents page's background poll (sent with `X-Poll: true`) and framework logs. Level
+  counts, the filter picker and the footer count follow the selected group; the other filters
+  apply on top.
+- The source column shows the short class name, or for request lines the endpoint route
+  (`GET /documents/{id:long}`), which is their category; clicking it filters to that source. Older entries, and anything from before an API
+  restart, are in the console and the log files.
+- **Parsed lines.** Each row shows time, a three-letter level, the source (short class name)
+  and the message built from the entry's `segments`: property values are tinted and
+  clickable. Expanding a row lists the time, level, source and every property, each with
+  "=" / "≠" buttons, plus the full stack trace.
+- **A colour per level**: Verbose, Debug, Information, Warning, Error and Fatal each have
+  their own colour (`--lvl-*` in `logs-page.scss`); warnings and worse also get a coloured
+  left edge, errors and fatals a tinted row.
+- **Client-side filters** (`logs/log-filters.ts`), all combined:
+  - a toggle per level, with counts;
+  - a debounced text search over the message, source, property values and exception;
+  - value filters shown as chips — `key = value` or `key ≠ value` (click the operator to
+    flip it), added by clicking a value in a line, the "=" / "≠" buttons in an expanded row,
+    or the "Add filter" picker (field, then one of the values seen for it, most common
+    first). `SessionId` chips show the conversation's name when known.
+- While you're scrolled down reading, new entries arriving on top don't move what you're
+  looking at (browser scroll anchoring, with a script fallback where it's missing); a
+  "Latest" button scrolls back to the top.
+- `EventSource` reconnects by itself after a network drop and sends `Last-Event-ID`; the
+  server resumes exactly after it. When the browser gives up for good (an error response,
+  such as the dev proxy's 502 while the API restarts), the page reconnects itself with
+  backoff (1 s doubling to 15 s) and passes `?since=<last sequence>`. The server's named
+  `ready`/`heartbeat` events open the connection and keep it alive; `onmessage` never sees them.
+- Status: Live / Connecting / "Server unreachable, retrying…" / Paused (with a count of
+  entries that arrived while paused). Pause/resume, clear, and download what's shown as a
+  `.log` file (oldest first). At most 3000 entries are kept (and held while paused).
+- Rows are keyed by a client-side id, so they stay unique across an API restart.
 
-`useSessions()` mirrors the same pattern for `/sessions`: loads the first page, exposes
-`hasMore`/`loadMore` to fetch subsequent pages and append them to the in-memory list.
+## Health
 
-## Logs UX
-
-`LogsPage` subscribes to the SSE log stream (`EventSource`), keeping the newest 1000
-entries in memory (with a Clear button). It derives the set of distinct sessions present in the buffered log stream
-(`sessionId`/`sessionName` on `LogEntry`) and renders one filter button per session
-alongside the existing log-level filters, so a chat turn's ingestion/RAG/error output can
-be isolated from the rest of the stream.
+`httpResource` loads `GET /health`; "Check again" calls `reload()`. Each check shows what
+the service is for, the model or database name, and Running/Down, under an overall
+summary.
 
 ## Theming
 
-`components/theme-provider.tsx` holds `light | dark | system` in React context (default
-`system`, persisted to `localStorage` under `document-rag-theme`) and applies the resolved
-`light`/`dark` class to `<html>`; Tailwind's `dark` variant keys off that class.
-`useTheme()` (`lib/theme.ts`) reads it — used by `mode-toggle.tsx` (header dropdown) and
-the sonner `Toaster` wrapper (`components/ui/sonner.tsx`).
+`core/theme.ts` holds `system | light | dark` (persisted under `document-rag-theme` in
+`localStorage`) and sets `data-theme` on `<html>`; the tokens in `styles.scss` switch on it.
+An inline script in `index.html` applies the saved theme before first paint, so there's no
+flash. The sidebar button cycles System → Light → Dark.
 
-## Initial-fetch cancellation
+## Testing
 
-Effects that fetch on mount (`useSessions`, `useMessages`, `HealthPage`) use a
-`cancelled` flag in the effect cleanup so a late response can't set state after unmount or
-a session switch (and StrictMode's double-mount doesn't double-apply results).
-
-## Design-system note
-
-`components/ui/*` is the standard shadcn/ui generated set (alert-dialog, badge, button,
-card, dialog, dropdown-menu, input, progress, scroll-area, separator, sheet, skeleton,
-sonner, textarea, tooltip) — these are copied-in, editable components, not an installed
-dependency, which is the standard shadcn/ui approach and why they show up as ordinary
-source files instead of a package import.
+The Angular app has no automated tests yet; `ng build` (with `strictTemplates`) is the
+check. See [09-testing.md](09-testing.md).

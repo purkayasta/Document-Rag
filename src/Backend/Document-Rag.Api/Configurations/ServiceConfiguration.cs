@@ -11,9 +11,6 @@ public static class ServiceConfiguration
 
         builder.Services.AddApplicationServices(builder.Configuration);
 
-        builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-            policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
-
         return builder;
     }
 }

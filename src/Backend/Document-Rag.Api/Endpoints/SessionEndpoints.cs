@@ -1,4 +1,4 @@
-using System.Text.Json;
+using System.Runtime.CompilerServices;
 using Document_Rag.Api.Dtos.Request;
 using Document_Rag.Api.Dtos.Response;
 using Document_Rag.Services.Chat;
@@ -71,12 +71,13 @@ public static class SessionEndpoints
             return Results.Ok(messages.Select(ToMessageResponse));
         });
 
+        // SSE reply: {"type":"progress"|"token"|"done"|"error", ...} events. Validation happens before the
+        // stream starts, because the status code can't change once the first event is written.
         app.MapPost("/sessions/{sessionId:long}/messages", async (
             long sessionId,
             MessageRequest request,
             IChatService chat,
             ISessionService sessions,
-            HttpResponse response,
             ILogger<Program> logger,
             CancellationToken cancellationToken) =>
         {
@@ -85,58 +86,74 @@ public static class SessionEndpoints
 
             if (!await sessions.SessionExistsAsync(sessionId, cancellationToken)) return Results.NotFound();
 
-            response.Headers.ContentType = "text/event-stream";
-            response.Headers.CacheControl = "no-cache";
-            response.Headers.Connection = "keep-alive";
+            var events = chat.StreamAnswerAsync(sessionId, request.Content, mode, cancellationToken);
+            return TypedResults.ServerSentEvents(ToReplyEventsAsync(events, sessionId, logger, cancellationToken));
+        });
+    }
 
+    /// <summary>
+    /// Maps chat events to their wire shape. A failure mid-stream becomes a final "error" event; a client
+    /// disconnect just ends the stream. (The loop is hand-rolled because C# can't yield inside try/catch.)
+    /// </summary>
+    private static async IAsyncEnumerable<object> ToReplyEventsAsync(
+        IAsyncEnumerable<ChatStreamEvent> events,
+        long sessionId,
+        ILogger logger,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var enumerator = events.GetAsyncEnumerator(cancellationToken);
+        while (true)
+        {
+            object? payload;
+            var failed = false;
             try
             {
-                await foreach (var evt in chat.StreamAnswerAsync(sessionId, request.Content, mode, cancellationToken))
-                {
-                    switch (evt)
-                    {
-                        case ChatProgress progress:
-                            await WriteEvent(response, new { type = "progress", @checked = progress.Checked, total = progress.Total }, cancellationToken);
-                            break;
-                        case ChatToken token:
-                            await WriteEvent(response, new { type = "token", content = token.Content }, cancellationToken);
-                            break;
-                        case ChatCompleted done when done.NoContext:
-                            await WriteEvent(response, new
-                            {
-                                type = "done",
-                                messageId = done.MessageId,
-                                noContext = true,
-                                searchTokens = done.SearchTokens
-                            }, cancellationToken);
-                            break;
-                        case ChatCompleted done:
-                            await WriteEvent(response, new
-                            {
-                                type = "done",
-                                messageId = done.MessageId,
-                                promptTokens = done.PromptTokens,
-                                completionTokens = done.CompletionTokens,
-                                searchTokens = done.SearchTokens,
-                                citations = done.Citations?.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance))
-                            }, cancellationToken);
-                            break;
-                    }
-                }
+                if (!await enumerator.MoveNextAsync()) yield break;
+                payload = ToReplyEvent(enumerator.Current);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 logger.LogInformation("Client disconnected; stopped streaming for session {SessionId}", sessionId);
+                yield break;
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex)
             {
                 logger.LogError(ex, "Streaming chat failed for session {SessionId}", sessionId);
-                await WriteEvent(response, new { type = "error", message = "Failed to generate a response. Please try again." }, cancellationToken);
+                payload = null;
+                failed = true;
             }
 
-            return Results.Empty;
-        });
+            if (failed)
+            {
+                yield return new { type = "error", message = "Failed to generate a response. Please try again." };
+                yield break;
+            }
+            if (payload is not null) yield return payload;
+        }
     }
+
+    private static object? ToReplyEvent(ChatStreamEvent evt) => evt switch
+    {
+        ChatProgress progress => new { type = "progress", @checked = progress.Checked, total = progress.Total },
+        ChatToken token => new { type = "token", content = token.Content },
+        ChatCompleted { NoContext: true } done => new
+        {
+            type = "done",
+            messageId = done.MessageId,
+            noContext = true,
+            searchTokens = done.SearchTokens
+        },
+        ChatCompleted done => new
+        {
+            type = "done",
+            messageId = done.MessageId,
+            promptTokens = done.PromptTokens,
+            completionTokens = done.CompletionTokens,
+            searchTokens = done.SearchTokens,
+            citations = done.Citations?.Select(c => new CitationResponse(c.DocumentId, c.FileName, c.Relevance))
+        },
+        _ => null
+    };
 
     private static bool TryParseMode(string? value, out ChatMode mode)
     {
@@ -147,12 +164,6 @@ public static class SessionEndpoints
             case "scan": mode = ChatMode.Scan; return true;
             default: return false;
         }
-    }
-
-    private static async Task WriteEvent(HttpResponse response, object payload, CancellationToken cancellationToken)
-    {
-        await response.WriteAsync($"data: {JsonSerializer.Serialize(payload, JsonSerializerOptions.Web)}\n\n", cancellationToken);
-        await response.Body.FlushAsync(cancellationToken);
     }
 
     private static MessageResponse ToMessageResponse(Message m) =>

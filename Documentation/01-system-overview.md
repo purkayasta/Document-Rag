@@ -5,8 +5,8 @@ upload documents, they get converted, chunked by structure, summarised and embed
 chat interface answers questions grounded in those documents, citing sources — or says it
 found nothing when no passage is relevant. Everything runs locally — Postgres+pgvector in
 Docker for storage, vector search and keyword search, a local model provider (Ollama today)
-on the host for embeddings, chat and document summaries, and a React SPA talking to the API
-over HTTP/SSE.
+on the host for embeddings, chat and document summaries, and an Angular single-page app talking to
+the API over HTTP/SSE.
 
 A message is answered in one of two modes: **search** (the normal chat path — the few most
 relevant passages, hybrid vector + keyword retrieval) or **scan** ("how many…" / "list
@@ -17,13 +17,13 @@ in code). See [05-rag-query-pipeline.md](05-rag-query-pipeline.md).
 
 ```mermaid
 flowchart LR
-    Browser["Browser<br/>React SPA (Vite dev server, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
+    Browser["Browser<br/>Angular SPA (ng serve, :5173)"] -->|"/api/* → proxied"| API["Document-Rag.Api<br/>ASP.NET Core minimal API (:5240)"]
     API --> SVC["Document-Rag.Services<br/>domain + business logic"]
     SVC --> DB[(Postgres + pgvector)]
     SVC --> Ollama[Ollama<br/>embeddings + chat + enrichment]
 ```
 
-The frontend (`src/Frontend/document-rag-ui`) is a separate Vite/React project, not part
+The frontend (`src/Frontend/document-rag-web`) is a separate Angular project, not part
 of the .NET solution — see [08-frontend.md](08-frontend.md). It calls the API through a
 dev-server proxy (`/api/*` → `http://localhost:5240`, prefix stripped).
 
@@ -47,7 +47,7 @@ flowchart LR
         Features[Chat, Sessions, Documents,<br/>Retrieval, Scan, Health]
         Ai[Ai/*<br/>IAiProvider + OllamaAiProvider]
         Ing[Ingestion/*<br/>worker, converters, chunking, enrichment]
-        Log[Logging/*<br/>Serilog broadcast sink]
+        Log[Logging/*<br/>LogBuffer: in-memory log ring]
         Opt[Options/*<br/>strongly-typed config]
     end
     subgraph TST["Document-Rag.Tests  (xUnit)"]
@@ -81,13 +81,12 @@ why. Tests are described in [09-testing.md](09-testing.md).
 flowchart TD
     Req[HTTP request] --> Ex[ExceptionHandlingMiddleware]
     Ex --> RL[RequestLoggingMiddleware]
-    RL --> Cors[CORS]
-    Cors --> Route{Endpoint}
+    RL --> Route{Endpoint}
     Route -->|/documents| DocEp[DocumentEndpoints]
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
     Route -->|/logs| LogEp[LogEndpoints]
-    LogEp --> LB[LogBroadcaster<br/>in-memory]
+    LogEp --> LB[LogBuffer<br/>in-memory ring]
     DocEp --> DocSvc[Services layer]
     SessEp --> DocSvc
     HealthEp --> DocSvc
@@ -96,7 +95,7 @@ flowchart TD
 ```
 
 Startup order in `Program.cs`: configure Serilog (`AddSerilogLogging`) → register services
-(`AddApiServices`: 15 MB Kestrel body limit, `AddApplicationServices`, allow-any CORS) →
+(`AddApiServices`: 15 MB Kestrel body limit, `AddApplicationServices`) →
 build app → run EF migrations if `MigrateDbOnStart` is true (`MigrateDatabaseAsync`) →
 wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`) → run.
 
@@ -106,19 +105,21 @@ wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`
 unavailable.") → 503 and anything else → 500 (logged as errors);
 `RequestLoggingMiddleware` logs method, path, status and elapsed ms for every request.
 
-The CORS policy allows any origin, method and header. The SPA does not need it (it reaches
-the API through the same-origin Vite proxy); it only matters for clients calling
-`localhost:5240` directly. The API has no authentication — it is meant to be reachable from
-the local machine only.
+The API registers no CORS policy, so browsers block cross-origin pages from reading its
+responses. The SPA does not need one: it reaches the API through the same-origin dev-server
+proxy. Non-browser clients (curl, `Document-Rag.Api.http`) are unaffected. The API has no
+authentication — it is meant to be reachable from the local machine only, and leaving CORS
+off stops other websites open in the browser from reading documents, sessions or the log
+stream.
 
 ## Runtime dependencies
 
 | Dependency | Role | Where it runs |
 |---|---|---|
-| PostgreSQL 16 + pgvector | Relational data, vector similarity search and full-text search, one datastore | Docker (`docker-compose.yml`) |
+| PostgreSQL 19 + pgvector | Relational data, vector similarity search and full-text search, one datastore | Docker (`docker-compose.yml`) |
 | Model provider (Ollama today) | Embeddings (`qwen3-embedding:4b`, 1536-dim), chat (`qwen3.5:9b-mlx`) and enrichment (summaries/facts; `qwen3.5:4b-mlx` as shipped, the chat model when `Ai:EnrichmentModel` is empty). Context window `Ai:ContextWindowTokens` (8192) applied to every client; thinking is switched off for chat calls | Host machine, `localhost:11434` |
 | Local disk | Uploaded file storage (`FileStorage:UploadPath`) | API host filesystem |
-| React SPA | Chat/documents/logs/health UI | Vite dev server (or a static build), `localhost:5173` |
+| Angular SPA | Chat/documents/logs/health UI | `ng serve` dev server (or a static build), `localhost:5173` |
 
 The model provider is hidden behind `IAiProvider` (create a chat client, create an embedding
 generator, list available models). `OllamaAiProvider` is the only class that knows it is
@@ -128,7 +129,6 @@ clear error.
 `docker-compose.yml` only runs Postgres — the API self-migrates its schema on startup
 (EF Core, see [06-persistence-and-infra.md](06-persistence-and-infra.md#migrations)) and
 is run directly (`dotnet run`), not containerized end-to-end. No Redis, no external
-vector DB, no message broker — session/message caching is in-process `IMemoryCache`
-(`ISessionCache`), and the ingestion queue is an in-process `Channel<long>`. This is a
+vector DB, no message broker, no session cache — and the ingestion queue is an in-process `Channel<long>`. This is a
 single-instance app; see [07-design-decisions.md](07-design-decisions.md) for the scaling
 trade-off this implies.

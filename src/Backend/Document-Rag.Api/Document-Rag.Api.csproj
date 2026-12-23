@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Document_Rag.Api</RootNamespace>
+    <UserSecretsId>document-rag-api</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

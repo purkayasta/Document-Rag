@@ -19,7 +19,7 @@ msbuild.wrn
 *.nupkg
 *.snupkg
 
-# ---------- Node / React / JS / TypeScript ----------
+# ---------- Node / Angular / JS / TypeScript ----------
 node_modules/
 dist/
 dist-ssr/
@@ -48,6 +48,7 @@ appsettings.*.local.json
 # ---------- Logs ----------
 *.log
 logs/
+!src/Frontend/document-rag-web/src/app/logs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

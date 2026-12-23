@@ -1,0 +1,102 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0.9rem 0.6rem 0.6rem;
+  background: var(--surface);
+  border-right: 1px solid var(--rule);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.2rem 0.6rem 1rem;
+  color: inherit;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.new-chat {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  height: 2.5rem;
+  margin: 0 0 0.9rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--canvas);
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
+.conversations {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 -0.2rem;
+  padding: 0 0.2rem;
+}
+
+.row-skeleton {
+  height: 1.9rem;
+  margin: 0.15rem 0;
+}
+
+.empty {
+  margin: 0.5rem 0.7rem;
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+
+.more {
+  align-self: flex-start;
+  margin-top: 0.4rem;
+  color: var(--muted);
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 0.6rem;
+  margin-top: 0.6rem;
+  border-top: 1px solid var(--rule);
+
+  a,
+  button {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.5rem 0.7rem;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    font-size: 0.875rem;
+    text-decoration: none;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--sunken);
+      color: var(--ink);
+    }
+    &.active {
+      background: var(--accent-soft);
+      color: var(--ink);
+      font-weight: 500;
+    }
+  }
+}

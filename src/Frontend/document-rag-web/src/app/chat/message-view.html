@@ -1,0 +1,47 @@
+@if (isUser()) {
+  <div class="bubble">{{ message().content }}</div>
+} @else if (message().content === '') {
+  <div class="typing" role="status" aria-label="Writing a reply">
+    <span></span><span></span><span></span>
+  </div>
+} @else {
+  <app-markdown [content]="message().content" />
+
+  @if (citations().length > 0) {
+    <section class="sources" aria-label="Sources">
+      <h3>Sources</h3>
+      <ul>
+        @for (citation of citations(); track $index) {
+          <li
+            class="source"
+            [class.gone]="citation.documentId === null"
+            [title]="
+              citation.documentId === null
+                ? citation.fileName + ' has been deleted'
+                : citation.fileName
+            "
+          >
+            <app-icon name="file" [size]="15" />
+            <span class="file">{{ citation.fileName }}</span>
+            @if (citation.documentId === null) {
+              <span class="removed">deleted</span>
+            } @else {
+              <span class="meter" aria-hidden="true">
+                <span [style.width.%]="citation.relevance * 100"></span>
+              </span>
+              <span class="score"
+                >{{ citation.relevance * 100 | number: '1.0-0' }}%<span class="sr-only">
+                  relevant</span
+                ></span
+              >
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (totalTokens() !== null) {
+    <p class="usage">{{ totalTokens() | number }} tokens</p>
+  }
+}

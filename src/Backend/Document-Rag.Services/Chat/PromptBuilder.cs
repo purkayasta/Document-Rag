@@ -14,7 +14,10 @@ public interface IPromptBuilder
     /// <summary>Formats the retrieved (already relevance-filtered) chunks as context for the current turn; null when there are none.</summary>
     TurnContext? BuildTurnContext(IReadOnlyList<ChunkSearchResult> chunks);
 
-    /// <summary>Builds the message list sent to the model: budget-trimmed history followed by the context-grounded question.</summary>
+    /// <summary>
+    /// Builds the message list sent to the model: budget-trimmed history followed by the context-grounded question.
+    /// Answers that cite a document no longer available are left out of the history, along with their questions.
+    /// </summary>
     List<ChatMessage> BuildConversation(IReadOnlyList<Message> priorMessages, TurnContext turnContext, string question);
 }
 
@@ -82,7 +85,7 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
     {
         var budgetChars = ragOptions.Value.MaxHistoryTokens * 4;
         var conversation = new List<ChatMessage>();
-        foreach (var message in priorMessages.Reverse())
+        foreach (var message in Enumerable.Reverse(WithoutUnavailableSources(priorMessages)))
         {
             budgetChars -= message.Content.Length;
             if (budgetChars < 0) break;
@@ -91,5 +94,22 @@ public sealed class PromptBuilder(IOptions<RagOptions> ragOptions, ILogger<Promp
         conversation.Reverse();
         conversation.Add(new ChatMessage(ChatRole.User, $"{turnContext.Text}\n\nQuestion: {question}"));
         return conversation;
+    }
+
+    // A citation loses its document id when the document is deleted or replaced. An answer whose sources are all gone
+    // must not reach the model again; one that still cites an available document keeps its place in the history.
+    private static List<Message> WithoutUnavailableSources(IReadOnlyList<Message> messages)
+    {
+        var kept = new List<Message>(messages.Count);
+        foreach (var message in messages)
+        {
+            if (message.Role == MessageRole.Assistant && message.Citations.Count > 0 && message.Citations.All(c => c.DocumentId is null))
+            {
+                if (kept is [.., { Role: MessageRole.User }]) kept.RemoveAt(kept.Count - 1);
+                continue;
+            }
+            kept.Add(message);
+        }
+        return kept;
     }
 }

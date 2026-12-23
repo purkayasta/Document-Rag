@@ -1,0 +1,206 @@
+<header class="head">
+  <div class="title-row">
+    <h1 class="page-title">Logs</h1>
+    <span
+      class="live"
+      [attr.data-state]="stream.paused() ? 'paused' : stream.status()"
+      role="status"
+    >
+      @if (stream.paused()) {
+        Paused
+        @if (stream.heldCount() > 0) {
+          <span class="held">· {{ stream.heldCount() | number }} new</span>
+        }
+      } @else {
+        @switch (stream.status()) {
+          @case ('live') {
+            Live
+          }
+          @case ('connecting') {
+            Connecting…
+          }
+          @case ('reconnecting') {
+            Server unreachable, retrying…
+          }
+        }
+      }
+    </span>
+    <span class="order">Newest first</span>
+  </div>
+
+  <div class="toolbar">
+    <div class="groups" role="group" aria-label="Log group">
+      @for (view of groupViews; track view) {
+        <button
+          type="button"
+          [attr.aria-pressed]="groupView() === view"
+          (click)="groupView.set(view)"
+        >
+          {{ view }}
+        </button>
+      }
+    </div>
+
+    <label class="search">
+      <app-icon name="search" [size]="15" />
+      <span class="sr-only">Filter by text</span>
+      <input
+        type="search"
+        placeholder="Search messages and values"
+        [value]="query()"
+        (input)="query.set($any($event.target).value)"
+      />
+    </label>
+
+    <div class="levels" role="group" aria-label="Levels">
+      @for (level of levels; track level.level) {
+        <button
+          type="button"
+          class="level"
+          [attr.data-level]="level.key"
+          [attr.aria-pressed]="!hiddenLevels().has(level.level)"
+          [title]="(hiddenLevels().has(level.level) ? 'Show ' : 'Hide ') + level.level"
+          (click)="toggleLevel(level.level)"
+        >
+          {{ level.label }}
+          <span class="count">{{ levelCounts().get(level.level) ?? 0 | number }}</span>
+        </button>
+      }
+    </div>
+
+    <div class="actions">
+      @if (stream.paused()) {
+        <button type="button" class="btn small" (click)="stream.resume()">
+          <app-icon name="play" [size]="14" /> Resume
+        </button>
+      } @else {
+        <button type="button" class="btn small" (click)="stream.pause()">
+          <app-icon name="pause" [size]="14" /> Pause
+        </button>
+      }
+      <button
+        type="button"
+        class="icon-btn"
+        title="Download what's shown"
+        aria-label="Download what's shown"
+        [disabled]="visibleEntries().length === 0"
+        (click)="downloadVisibleEntries()"
+      >
+        <app-icon name="download" [size]="16" />
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        title="Clear the console"
+        aria-label="Clear the console"
+        [disabled]="stream.entries().length === 0"
+        (click)="stream.clearEntries()"
+      >
+        <app-icon name="trash" [size]="16" />
+      </button>
+    </div>
+  </div>
+
+  <div class="filters" role="group" aria-label="Value filters">
+    @for (filter of filters(); track filter.key + '=' + filter.value) {
+      <span class="chip" [class.exclude]="filter.exclude">
+        <span class="key">{{ filter.key }}</span>
+        <button
+          type="button"
+          class="op"
+          [title]="filter.exclude ? 'Switch to: is' : 'Switch to: is not'"
+          [attr.aria-label]="(filter.exclude ? 'is not' : 'is') + ', switch'"
+          (click)="invertFilter(filter)"
+        >
+          {{ filter.exclude ? '≠' : '=' }}
+        </button>
+        <span class="value" [title]="filter.value">{{ describeValue(filter) }}</span>
+        <button
+          type="button"
+          class="remove"
+          [attr.aria-label]="'Remove filter ' + filter.key"
+          (click)="removeFilter(filter)"
+        >
+          <app-icon name="close" [size]="12" />
+        </button>
+      </span>
+    }
+
+    @if (pickerOpen()) {
+      <span class="picker">
+        <label>
+          <span class="sr-only">Field</span>
+          <select (change)="pickKey($any($event.target).value)">
+            @for (key of filterKeys(); track key) {
+              <option [value]="key" [selected]="key === pickerKey()">{{ key }}</option>
+            }
+          </select>
+        </label>
+        <label>
+          <span class="sr-only">Value</span>
+          <select (change)="pickerValue.set($any($event.target).value)">
+            @for (value of pickerValues(); track value) {
+              <option [value]="value" [selected]="value === pickerValue()">{{ value }}</option>
+            }
+          </select>
+        </label>
+        <button type="button" class="btn small" (click)="addPickedFilter(false)">Is</button>
+        <button type="button" class="btn small" (click)="addPickedFilter(true)">Is not</button>
+        <button type="button" class="icon-btn" aria-label="Cancel" (click)="pickerOpen.set(false)">
+          <app-icon name="close" [size]="14" />
+        </button>
+      </span>
+    } @else {
+      <button
+        type="button"
+        class="add-filter"
+        [disabled]="filterKeys().length === 0"
+        (click)="openPicker()"
+      >
+        <app-icon name="plus" [size]="14" /> Add filter
+      </button>
+      @if (filters().length === 0) {
+        <span class="tip">or click any highlighted value in a log line</span>
+      }
+    }
+  </div>
+</header>
+
+<div class="console-wrap">
+  <div
+    class="console"
+    #console
+    (scroll)="onScroll()"
+    role="log"
+    aria-label="Log entries, newest first"
+  >
+    @for (entry of visibleEntries(); track entry.uid) {
+      <app-log-row [entry]="entry" (filterAdded)="addFilter($event)" />
+    } @empty {
+      <div class="empty">
+        @if (stream.entries().length === 0) {
+          <p>No log entries yet. New ones appear here as the server logs them.</p>
+        } @else if (groupEntries().length === 0) {
+          <p>No {{ groupView() }} entries yet.</p>
+        } @else {
+          <p>No entries match these filters.</p>
+          <button type="button" class="btn small" (click)="clearFilters()">Clear filters</button>
+        }
+      </div>
+    }
+  </div>
+
+  @if (!atTop() && visibleEntries().length > 0) {
+    <button type="button" class="btn small jump" (click)="jumpToLatest()">
+      <app-icon name="arrowDown" [size]="14" class="up" /> Latest
+    </button>
+  }
+</div>
+
+<footer class="foot">
+  Showing {{ visibleEntries().length | number }} of {{ groupEntries().length | number }}
+  {{ groupView() === 'All' ? '' : groupView() }} entries
+  @if (isFiltered()) {
+    <button type="button" class="linkish" (click)="clearFilters()">Clear filters</button>
+  }
+</footer>

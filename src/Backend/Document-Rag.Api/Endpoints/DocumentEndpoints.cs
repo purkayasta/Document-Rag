@@ -1,3 +1,4 @@
+using Document_Rag.Api.Logging;
 using Document_Rag.Services.Documents;
 using Document_Rag.Services.Ingestion;
 
@@ -40,7 +41,7 @@ public static class DocumentEndpoints
         });
 
         app.MapGet("/documents/stats", (IngestionMetrics metrics) =>
-            Results.Ok(metrics.Snapshot()));
+            Results.Ok(metrics.Snapshot())).AsSystemEndpoint();
 
         app.MapDelete("/documents/{id:long}", async (long id, IDocumentService documents, CancellationToken cancellationToken) =>
             await documents.DeleteDocumentAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound());

@@ -35,7 +35,7 @@ with a plain string body.
 | POST | `/sessions/{sessionId:long}/title` | Generate a title from the conversation via the chat model (60 s limit; on timeout the title is left unchanged). Only acts while the session still has its default `New Conversation…` title and has 4+ messages; otherwise returns the session unchanged. **200** `{ id, title, updatedAt }` / **404**. The UI calls this after a reply completes. |
 | DELETE | `/sessions/{sessionId:long}` | Delete a session (cascades its messages). **204** / **404**. |
 | GET | `/sessions/{sessionId:long}/messages` | List messages for a session (`id`, `role`, `content`, `createdAt`, `promptTokens`, `completionTokens`, `citations`, `searchTokens`), or **404**. |
-| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Body `{ content, mode? }` where `mode` is `"search"` (default) or `"scan"`; any other value is a **400**. Streams the answer via SSE. |
+| POST | `/sessions/{sessionId:long}/messages` | **The RAG chat endpoint.** Body `{ content, mode? }` where `mode` is `"search"` (default) or `"scan"`; any other value is a **400**. Streams the answer via SSE (`TypedResults.ServerSentEvents`; 400/404 are decided before the stream starts, a mid-stream failure arrives as a final `{"type":"error"}` event). |
 
 ### The chat endpoint in detail
 
@@ -84,9 +84,20 @@ Response shape: `{ database: {ok, name}, embeddingModel: {ok, name}, chatModel: 
 
 | Verb | Route | Description |
 |---|---|---|
-| GET | `/logs/stream` | SSE stream of `LogEntry` objects (each carries an optional `sessionId`/`sessionName` when the log line originated from a chat turn) — replays the last buffered entries (ring buffer, last 1000), then streams live until the client disconnects. |
-| GET | `/logs?since=` | Polling alternative — returns `{ cursor, entries }`: entries newer than a sequence cursor (default 0), plus the current cursor, for clients that can't hold an SSE connection open. |
+| GET | `/logs/stream` | SSE stream of `LogEntry` objects (each has a `group`, `"Application"` or `"System"`, and carries an optional `sessionId`/`sessionName` when the log line originated from a chat turn), A new connection first replays every entry still in the in-memory buffer (the newest 1000, oldest first), then streams new entries as they are logged. Returned with `TypedResults.ServerSentEvents`; each event's `id` is the entry's `sequence`, so a reconnecting `EventSource` (which sends `Last-Event-ID`) resumes exactly where it left off, and a client opening a fresh connection itself can pass `?since=<sequence>`. A resume point past the newest entry (the API restarted) resumes from the start of the new numbering. Entries arrive once and in order. The stream opens with a named `ready` event and sends a named `heartbeat` event after 15 s without entries; both have `data: null` and no `id` (so they don't move the resume point), and `EventSource.onmessage` ignores them. |
 
-Both log endpoints read from a single in-process `LogBroadcaster` singleton — see
+Each `LogEntry` is `{ sequence, timestamp, level, category, message, segments, properties,
+exception, sessionId, sessionName }`:
+
+- `level` is Serilog's level name (`Verbose`, `Debug`, `Information`, `Warning`, `Error`, `Fatal`);
+  `category` is the logger's source (`SourceContext`).
+- `message` is the rendered text. `segments` is the same message split into
+  `{ text, property? }` pieces — literal text, or a property value as it appears in the message
+  (format applied) with the property's name — so a UI can highlight values.
+- `properties` holds every property of the event as raw text (`SessionId`, `StatusCode`,
+  `ElapsedMs`, `RequestId`, …), everything except the category.
+- `sessionId`/`sessionName` are lifted from those properties when present.
+
+The stream reads from a single in-process `LogBuffer` singleton — see
 [06-persistence-and-infra.md](06-persistence-and-infra.md#logging) for the mechanism and
 its single-instance limitation.

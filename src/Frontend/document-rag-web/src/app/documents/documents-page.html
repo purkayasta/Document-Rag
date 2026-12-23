@@ -1,0 +1,132 @@
+<div class="page">
+  <div class="page-inner">
+    <header class="head">
+      <div>
+        <h1 class="page-title">Documents</h1>
+        <p class="page-lede">
+          Files you add here are split into passages and indexed, so chat answers can quote them.
+        </p>
+      </div>
+      @if (stats.hasValue()) {
+        <dl class="stats">
+          <div>
+            <dt>Indexed</dt>
+            <dd>{{ stats.value().succeeded | number }}</dd>
+          </div>
+          <div [class.bad]="stats.value().failed > 0">
+            <dt>Failed</dt>
+            <dd>{{ stats.value().failed | number }}</dd>
+          </div>
+        </dl>
+      }
+    </header>
+
+    <label
+      class="dropzone"
+      [class.dragging]="dragging()"
+      (dragover)="onDragOver($event)"
+      (dragleave)="onDragLeave($event)"
+      (drop)="onDrop($event)"
+    >
+      <input
+        #picker
+        type="file"
+        multiple
+        class="sr-only"
+        [accept]="accept"
+        (change)="onFilesPicked(picker)"
+      />
+      <app-icon name="upload" [size]="22" />
+      <span class="drop-title">Drop files here or <u>choose files</u></span>
+      <span class="drop-note">PDF, DOCX, TXT or Markdown, up to 15 MB each</span>
+    </label>
+
+    <ul class="list" aria-label="Documents">
+      @for (upload of store.uploads(); track upload.id) {
+        <li class="row">
+          <app-icon name="file" class="file-icon" />
+          <div class="info">
+            <span class="name">{{ upload.name }}</span>
+            <progress
+              [value]="upload.percent"
+              max="100"
+              [attr.aria-label]="'Uploading ' + upload.name"
+            ></progress>
+          </div>
+          <span class="status uploading">Uploading {{ upload.percent }}%</span>
+        </li>
+      }
+
+      @if (store.loading()) {
+        @for (row of [1, 2, 3]; track row) {
+          <li class="row"><div class="skeleton" style="height: 2.2rem; width: 100%"></div></li>
+        }
+      } @else {
+        @for (document of store.documents(); track document.id) {
+          <li class="row">
+            <app-icon name="file" class="file-icon" />
+            <div class="info">
+              <span class="name" [title]="document.fileName">{{ document.fileName }}</span>
+              <span class="meta">
+                Added {{ document.createdAt | date: 'MMM d, y, h:mm a' }}
+                @if (document.status === 'Completed') {
+                  <span> · {{ document.chunkCount | number }} passages</span>
+                }
+              </span>
+              @if (document.status === 'Failed' && document.error) {
+                <span class="error">{{ document.error }}</span>
+              }
+            </div>
+            <span class="status" [attr.data-status]="document.status">{{
+              statusLabels[document.status]
+            }}</span>
+            <div class="row-actions">
+              @if (document.status === 'Failed') {
+                <button
+                  type="button"
+                  class="icon-btn"
+                  [attr.aria-label]="'Try indexing ' + document.fileName + ' again'"
+                  title="Try again"
+                  (click)="store.retryDocument(document)"
+                >
+                  <app-icon name="retry" [size]="16" />
+                </button>
+              }
+              <button
+                type="button"
+                class="icon-btn"
+                [attr.aria-label]="'Delete ' + document.fileName"
+                title="Delete"
+                (click)="askToDelete(document)"
+              >
+                <app-icon name="trash" [size]="16" />
+              </button>
+            </div>
+          </li>
+        } @empty {
+          @if (store.uploads().length === 0) {
+            <li class="empty">
+              No documents yet. Add a file above to start asking questions about it.
+            </li>
+          }
+        }
+      }
+    </ul>
+
+    @if (store.hasMore()) {
+      <button type="button" class="btn more" (click)="store.loadMoreDocuments()">
+        Show more documents
+      </button>
+    }
+  </div>
+</div>
+
+<app-confirm-dialog
+  [(open)]="confirmOpen"
+  heading="Delete document?"
+  [body]="
+    (pendingDelete()?.fileName ?? '') +
+    ' and its indexed passages will be removed. Earlier answers keep the citation but mark it deleted.'
+  "
+  (confirmed)="deletePendingDocument()"
+/>

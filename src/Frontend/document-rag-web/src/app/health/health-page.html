@@ -1,0 +1,57 @@
+<div class="page">
+  <div class="page-inner narrow">
+    <header class="head">
+      <h1 class="page-title">Health</h1>
+      <button
+        type="button"
+        class="btn small"
+        [disabled]="report.isLoading()"
+        (click)="report.reload()"
+      >
+        <app-icon name="retry" [size]="14" [class.spin]="report.isLoading()" /> Check again
+      </button>
+    </header>
+
+    @if (errorMessage(); as message) {
+      <div class="summary down" role="alert">
+        <app-icon name="alert" [size]="20" />
+        <div>
+          <strong>The API isn’t responding</strong>
+          <p>{{ message }}</p>
+        </div>
+      </div>
+    } @else if (report.hasValue()) {
+      <div class="summary" [class.down]="failing() > 0" role="status">
+        <app-icon [name]="failing() > 0 ? 'alert' : 'check'" [size]="20" />
+        <div>
+          @if (failing() === 0) {
+            <strong>Everything is running</strong>
+            <p>Uploads, indexing and chat are all available.</p>
+          } @else {
+            <strong>{{ failing() }} of {{ checks().length }} services are down</strong>
+            <p>Start the services marked below, then check again.</p>
+          }
+        </div>
+      </div>
+
+      <ul class="checks">
+        @for (check of checks(); track check.key) {
+          <li [class.down]="!check.ok">
+            <span class="dot" aria-hidden="true"></span>
+            <div class="what">
+              <span class="label">{{ check.label }}</span>
+              <span class="role">{{ check.role }}</span>
+            </div>
+            <code class="name">{{ check.name }}</code>
+            <span class="state">{{ check.ok ? 'Running' : 'Down' }}</span>
+          </li>
+        }
+      </ul>
+    } @else {
+      <div class="skeleton" style="height: 4.5rem; margin-bottom: 1.25rem"></div>
+      @for (row of [1, 2, 3, 4]; track row) {
+        <div class="skeleton" style="height: 3.4rem; margin-bottom: 0.5rem"></div>
+      }
+    }
+  </div>
+</div>

@@ -1,3 +1,4 @@
+using Document_Rag.Api.Logging;
 using Document_Rag.Services.Health;
 
 namespace Document_Rag.Api.Endpoints;
@@ -16,6 +17,6 @@ public static class HealthEndpoints
                 chatModel = new { ok = report.ChatModelOk, name = report.ChatModel },
                 enrichmentModel = new { ok = report.EnrichmentModelOk, name = report.EnrichmentModel }
             });
-        });
+        }).AsSystemEndpoint();
     }
 }

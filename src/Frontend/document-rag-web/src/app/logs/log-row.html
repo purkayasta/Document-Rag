@@ -1,0 +1,113 @@
+<div class="line">
+  <button
+    type="button"
+    class="toggle"
+    [attr.aria-expanded]="expanded()"
+    [attr.aria-label]="expanded() ? 'Hide details' : 'Show details'"
+    (click)="expanded.set(!expanded())"
+  >
+    <app-icon name="chevronRight" [size]="13" />
+  </button>
+  <time [attr.datetime]="entry().timestamp" [title]="entry().timestamp | date: 'medium'">{{
+    entry().timestamp | date: 'HH:mm:ss.SSS'
+  }}</time>
+  <span class="lvl" [title]="entry().level">{{ level().short }}</span>
+  <button
+    type="button"
+    class="cat"
+    [title]="entry().category + ' — show only this source'"
+    (click)="addFilter(categoryKey, entry().category)"
+  >
+    {{ shortCategory() }}
+  </button>
+  <span class="msg">
+    @for (segment of entry().segments; track $index) {
+      @if (segment.property) {
+        <button
+          type="button"
+          class="val"
+          [title]="
+            segment.property +
+            ' = ' +
+            entry().properties[segment.property] +
+            ' — filter by this value'
+          "
+          (click)="addFilter(segment.property, entry().properties[segment.property])"
+        >
+          {{ segment.text }}
+        </button>
+      } @else {
+        <span>{{ segment.text }}</span>
+      }
+    } @empty {
+      {{ entry().message }}
+    }
+    @if (entry().exception && !expanded()) {
+      <span class="exc-hint">· exception</span>
+    }
+  </span>
+</div>
+
+@if (expanded()) {
+  <div class="details">
+    <dl class="props">
+      <div>
+        <dt>Time</dt>
+        <dd>{{ entry().timestamp }}</dd>
+      </div>
+      <div>
+        <dt>Level</dt>
+        <dd>{{ entry().level }}</dd>
+      </div>
+      <div>
+        <dt>{{ categoryKey }}</dt>
+        <dd>
+          <span>{{ entry().category || '—' }}</span>
+          <span class="filter-actions">
+            <button
+              type="button"
+              title="Show only this value"
+              (click)="addFilter(categoryKey, entry().category)"
+            >
+              =
+            </button>
+            <button
+              type="button"
+              title="Hide this value"
+              (click)="addFilter(categoryKey, entry().category, true)"
+            >
+              ≠
+            </button>
+          </span>
+        </dd>
+      </div>
+      @for (property of properties(); track property[0]) {
+        <div>
+          <dt>{{ property[0] }}</dt>
+          <dd>
+            <span>{{ property[1] }}</span>
+            <span class="filter-actions">
+              <button
+                type="button"
+                title="Show only this value"
+                (click)="addFilter(property[0], property[1])"
+              >
+                =
+              </button>
+              <button
+                type="button"
+                title="Hide this value"
+                (click)="addFilter(property[0], property[1], true)"
+              >
+                ≠
+              </button>
+            </span>
+          </dd>
+        </div>
+      }
+    </dl>
+    @if (entry().exception) {
+      <pre class="exception">{{ entry().exception }}</pre>
+    }
+  </div>
+}
