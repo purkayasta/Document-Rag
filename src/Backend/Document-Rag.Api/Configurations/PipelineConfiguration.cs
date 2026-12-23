@@ -8,7 +8,6 @@ public static class PipelineConfiguration
     {
         app.UseMiddleware<ExceptionHandlingMiddleware>();
         app.UseMiddleware<RequestLoggingMiddleware>();
-        app.UseCors();
         return app;
     }
 }

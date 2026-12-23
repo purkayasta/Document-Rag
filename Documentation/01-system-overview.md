@@ -81,8 +81,7 @@ why. Tests are described in [09-testing.md](09-testing.md).
 flowchart TD
     Req[HTTP request] --> Ex[ExceptionHandlingMiddleware]
     Ex --> RL[RequestLoggingMiddleware]
-    RL --> Cors[CORS]
-    Cors --> Route{Endpoint}
+    RL --> Route{Endpoint}
     Route -->|/documents| DocEp[DocumentEndpoints]
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
@@ -96,7 +95,7 @@ flowchart TD
 ```
 
 Startup order in `Program.cs`: configure Serilog (`AddSerilogLogging`) → register services
-(`AddApiServices`: 15 MB Kestrel body limit, `AddApplicationServices`, allow-any CORS) →
+(`AddApiServices`: 15 MB Kestrel body limit, `AddApplicationServices`) →
 build app → run EF migrations if `MigrateDbOnStart` is true (`MigrateDatabaseAsync`) →
 wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`) → run.
 
@@ -106,10 +105,12 @@ wire middleware pipeline (`UseApiPipeline`) → map endpoints (`MapApiEndpoints`
 unavailable.") → 503 and anything else → 500 (logged as errors);
 `RequestLoggingMiddleware` logs method, path, status and elapsed ms for every request.
 
-The CORS policy allows any origin, method and header. The SPA does not need it (it reaches
-the API through the same-origin dev-server proxy); it only matters for clients calling
-`localhost:5240` directly. The API has no authentication — it is meant to be reachable from
-the local machine only.
+The API registers no CORS policy, so browsers block cross-origin pages from reading its
+responses. The SPA does not need one: it reaches the API through the same-origin dev-server
+proxy. Non-browser clients (curl, `Document-Rag.Api.http`) are unaffected. The API has no
+authentication — it is meant to be reachable from the local machine only, and leaving CORS
+off stops other websites open in the browser from reading documents, sessions or the log
+stream.
 
 ## Runtime dependencies
 

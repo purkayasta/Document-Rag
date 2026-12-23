@@ -515,8 +515,7 @@ flowchart LR
 flowchart TD
     Req[HTTP request] --> Ex[ExceptionHandlingMiddleware]
     Ex --> RL[RequestLoggingMiddleware]
-    RL --> Cors[CORS]
-    Cors --> Route{Endpoint}
+    RL --> Route{Endpoint}
     Route -->|/documents| DocEp[DocumentEndpoints]
     Route -->|/sessions| SessEp[SessionEndpoints]
     Route -->|/health| HealthEp[HealthEndpoints]
@@ -528,7 +527,7 @@ flowchart TD
     DocSvc --> DB[(Postgres + pgvector)]
     DocSvc --> Ollama2["Model provider (Ollama)<br/>embeddings + chat + enrichment"]
       </div></div>
-      <p>Startup order in <code>Program.cs</code>: configure Serilog (<code>AddSerilogLogging</code>) → register services (<code>AddApiServices</code>: 15 MB Kestrel body limit, <code>AddApplicationServices</code>, allow-any CORS) → build app → run EF migrations if <code>MigrateDbOnStart</code> is true (<code>MigrateDatabaseAsync</code>) → wire middleware pipeline (<code>UseApiPipeline</code>) → map endpoints (<code>MapApiEndpoints</code>) → run.</p>
+      <p>Startup order in <code>Program.cs</code>: configure Serilog (<code>AddSerilogLogging</code>) → register services (<code>AddApiServices</code>: 15 MB Kestrel body limit, <code>AddApplicationServices</code>) → build app → run EF migrations if <code>MigrateDbOnStart</code> is true (<code>MigrateDatabaseAsync</code>) → wire middleware pipeline (<code>UseApiPipeline</code>) → map endpoints (<code>MapApiEndpoints</code>) → run.</p>
       <p><code>ExceptionHandlingMiddleware</code> maps <code>DuplicateDocumentException</code> → <strong>409</strong> and <code>DocumentConversionException</code> → <strong>422</strong> (logged as warnings, no stack trace), <code>HttpRequestException</code> (model provider unreachable, reported as "AI service is unavailable.") → <strong>503</strong> and anything else → <strong>500</strong> (logged as errors); <code>RequestLoggingMiddleware</code> logs method, path, status and elapsed ms for every request.</p>
 
       <h2>Runtime dependencies</h2>
