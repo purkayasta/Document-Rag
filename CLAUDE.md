@@ -77,6 +77,11 @@ dependency for inference, storage, or fonts/assets.
 - Frontend, from `src/Frontend/document-rag-web`: `npm run build` (type-checks templates and
   bundles). `npm start` only with permission (Rule 2). No frontend tests yet.
 - Verification is build/lint/test only — don't spin up Docker or Ollama to test a change.
+- **Before every commit, check both stacks for vulnerable packages** and report the results to
+  the user (or confirm none were found) before asking to commit:
+  - Backend: `dotnet list src/Backend/Document-Rag.slnx package --vulnerable --include-transitive`
+  - Frontend, from `src/Frontend/document-rag-web`: `npm audit`
+  Don't fix findings (upgrades, `npm audit fix`) without asking — that is a dependency change.
 
 ## Conventions
 

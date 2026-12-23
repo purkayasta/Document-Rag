@@ -113,8 +113,7 @@ npm start
 ```
 
 The `-mlx` models are built for Apple silicon; on other hardware, pull the builds without that suffix
-and change the names in the settings files. `appsettings.Development.json` overrides
-`appsettings.json` when the API runs in Development.
+and change the names in `appsettings.json`.
 
 The schema is a single regenerated migration, so a database created by an earlier version does not
 upgrade in place. `docker compose down -v` deletes it, **including all documents and chats**.

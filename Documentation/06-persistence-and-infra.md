@@ -73,13 +73,8 @@ pgvector 1.0; it is set explicitly so the mode doesn't depend on the installed v
 Ollama runs natively on the host at `http://localhost:11434` (not containerized — avoids
 GPU passthrough complexity in Docker for a local dev setup). The compose file runs no API
 container and no reverse proxy — it is dev-only infra, not a production deployment
-definition. The API runs via `dotnet run`, the frontend via `npm start`.
-
-`src/Backend/Document-Rag.Api/Dockerfile` can build an API image (multi-stage,
-`mcr.microsoft.com/dotnet/sdk:11.0-alpine` → `aspnet:11.0-alpine`) from the `src/Backend`
-directory; it copies `Directory.Packages.props` before restoring, as Central Package
-Management requires. Compose does not use it. `src/Backend/.dockerignore` keeps `bin/`,
-`obj/`, `uploads/`, `logs/` and `artifacts/` out of the build context.
+definition. The API runs via `dotnet run`, the frontend via `npm start`; there is no API
+Dockerfile.
 
 ## Model provider HTTP client
 

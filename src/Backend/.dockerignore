@@ -1,6 +1,0 @@
-**/bin/
-**/obj/
-# Local runtime data: uploaded documents, logs and build artifacts never belong in the image build context.
-**/uploads/
-**/logs/
-artifacts/
