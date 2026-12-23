@@ -16,23 +16,6 @@ public sealed class LogBuffer : IDisposable
     private readonly LogEntry[] _slots = new LogEntry[Capacity];
     private long _latest;
 
-    /// <summary>Sequence number of the newest entry; 0 before anything was logged.</summary>
-    public long LatestSequence
-    {
-        get
-        {
-            _gate.Wait();
-            try
-            {
-                return _latest;
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }
-    }
-
     /// <summary>
     /// Stores <paramref name="entry"/> as the newest entry, numbering it (its own Sequence is ignored).
     /// Synchronous because logging sinks call it synchronously.

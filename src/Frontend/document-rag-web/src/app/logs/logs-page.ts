@@ -11,7 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import type { LogEntry } from '../core/models';
+import type { LogEntry, LogGroup } from '../core/models';
 import { Icon } from '../shared/icon';
 import {
   type ValueFilter,
@@ -29,6 +29,10 @@ const AT_TOP_THRESHOLD_PX = 24;
 /** Browsers without scroll anchoring (Safari) get the reader's place kept by script. */
 const ANCHORS_NATIVELY = typeof CSS !== 'undefined' && CSS.supports('overflow-anchor', 'auto');
 
+type GroupView = LogGroup | 'All';
+/** The preset views; Application (what the app does for the user) is the default. */
+const GROUP_VIEWS: readonly GroupView[] = ['Application', 'System', 'All'];
+
 function formatEntryAsLine(entry: LogEntry): string {
   const line = `${entry.timestamp} [${getLevelInfo(entry.level).short}] ${entry.category}: ${entry.message}`;
   return entry.exception ? `${line}\n${entry.exception}` : line;
@@ -45,6 +49,8 @@ function formatEntryAsLine(entry: LogEntry): string {
 export class LogsPage {
   protected readonly stream = inject(LogStream);
   protected readonly levels = LOG_LEVELS;
+  protected readonly groupViews = GROUP_VIEWS;
+  protected readonly groupView = signal<GroupView>('Application');
 
   protected readonly hiddenLevels = signal<ReadonlySet<string>>(new Set());
   protected readonly filters = signal<readonly ValueFilter[]>([]);
@@ -60,14 +66,21 @@ export class LogsPage {
   private readonly console = viewChild.required<ElementRef<HTMLElement>>('console');
   private previousScrollHeight = 0;
 
+  /** Entries in the selected group; every other count, option and filter works on these. */
+  protected readonly groupEntries = computed(() => {
+    const view = this.groupView();
+    const entries = this.stream.entries();
+    return view === 'All' ? entries : entries.filter((e) => e.group === view);
+  });
+
   protected readonly levelCounts = computed(() => {
     const counts = new Map<string, number>();
-    for (const entry of this.stream.entries())
+    for (const entry of this.groupEntries())
       counts.set(entry.level, (counts.get(entry.level) ?? 0) + 1);
     return counts;
   });
 
-  protected readonly filterOptions = computed(() => collectFilterOptions(this.stream.entries()));
+  protected readonly filterOptions = computed(() => collectFilterOptions(this.groupEntries()));
   protected readonly filterKeys = computed(() => [...this.filterOptions().keys()]);
   protected readonly pickerValues = computed(() =>
     (this.filterOptions().get(this.pickerKey()) ?? []).slice(0, 100),
@@ -87,9 +100,7 @@ export class LogsPage {
     const hidden = this.hiddenLevels();
     const filters = this.filters();
     const query = this.settledQuery.hasValue() ? this.settledQuery.value() : '';
-    const visible = this.stream
-      .entries()
-      .filter(
+    const visible = this.groupEntries().filter(
         (e) => !hidden.has(e.level) && matchesValueFilters(e, filters) && matchesText(e, query),
       );
     return visible.reverse();

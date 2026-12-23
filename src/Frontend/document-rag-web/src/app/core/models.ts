@@ -94,6 +94,9 @@ export interface LogSegment {
   property?: string | null;
 }
 
+/** Application: what the app does for the user. System: health checks, status polling, the log stream, framework logs. */
+export type LogGroup = 'Application' | 'System';
+
 export interface LogEntry {
   sequence: number;
   timestamp: string;
@@ -103,8 +106,9 @@ export interface LogEntry {
   message: string;
   /** The message split into text and property values, for highlighting. */
   segments: LogSegment[];
-  /** Every property of the event as text (raw values), except the category. */
+  /** Every property of the event as text (raw values), except the category and the group. */
   properties: Record<string, string>;
+  group: LogGroup;
   exception?: string | null;
   sessionId?: number | null;
   sessionName?: string | null;

@@ -17,7 +17,10 @@ export function getLevelInfo(level: string): LogLevelInfo {
   return BY_LEVEL.get(level) ?? LOG_LEVELS[0];
 }
 
-/** `Document_Rag.Services.Chat.ChatService` → `ChatService`. */
+/**
+ * `Document_Rag.Services.Chat.ChatService` → `ChatService`. Request lines use the endpoint as their category
+ * (`GET /documents/{id:long}`); anything with a space isn't a class name and is shown as is.
+ */
 export function getShortCategory(category: string): string {
-  return category.slice(category.lastIndexOf('.') + 1);
+  return category.includes(' ') ? category : category.slice(category.lastIndexOf('.') + 1);
 }

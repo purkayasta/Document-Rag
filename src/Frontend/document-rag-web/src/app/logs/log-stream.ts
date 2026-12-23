@@ -15,7 +15,7 @@ const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 15000;
 
 /**
- * The live log feed over SSE, starting from the moment the page connects. The server resumes a
+ * The live log feed over SSE: the server first replays its in-memory buffer, then streams new entries. It resumes a
  * reconnect exactly where it left off (Last-Event-ID, or ?since= on a connection we open ourselves),
  * so entries arrive once and in order. Provided by the logs page: the connection closes with the page.
  */

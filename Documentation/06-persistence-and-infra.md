@@ -105,19 +105,34 @@ are DI singletons, created once.
   structured message templates; Serilog captures those as named properties on the event, and
   `LogBufferSink` lifts them onto `LogEntry.SessionId`/`SessionName` when present, so
   the Logs page can filter the stream down to a single conversation.
+- Every entry carries a `Group` (`LogGroups`): **System** or **Application**, so the Logs page
+  can split health checks and polling from what the app does for the user. A `LogGroup`
+  property decides when present; `RequestLoggingMiddleware` sets it per request: System for
+  endpoints marked `.AsSystemEndpoint()` (`GET /health`, `GET /documents/stats`,
+  `GET /logs/stream`) and for requests with the `X-Poll: true` header (the Documents page's
+  background status poll), Application for every other endpoint. Without the property, the
+  app's own categories (`Document_Rag.*`) are Application and framework/library categories
+  (ASP.NET Core, EF Core, Npgsql…) are System. Nothing is filtered out: the buffer, console and
+  log file all get every event.
 - Levels come from the `Serilog` section of `appsettings.json`: `Information` by default,
   with `Microsoft.AspNetCore`, `Microsoft.EntityFrameworkCore.Database.Command` and
   `System.Net.Http.HttpClient` overridden to `Warning` to keep the stream readable.
-- What gets logged: request method/path/status/duration (`RequestLoggingMiddleware`),
+- What gets logged: request method/path/status/duration (`RequestLoggingMiddleware`, logged under the
+  matched endpoint as its category, e.g. `GET /documents/{id:long}`, so the Logs page shows and
+  filters by endpoint; unmatched requests keep the middleware's own category),
   4xx rejections as warnings and 5xx as errors (`ExceptionHandlingMiddleware`), chat
   stages (history size, chunks kept, first-token latency, token usage, total time), retrieval
   counts (vector, keyword, fused, kept), scan matches, SSE client disconnects and stream
   failures, ingestion stages and timing, enrichment/verifier/title timeouts, and degraded
   health checks.
 - Exposed via `GET /logs/stream` — SSE via `TypedResults.ServerSentEvents`. Each connection
-  starts at the newest entry (or its `Last-Event-ID`/`?since=` resume point) and checks the
+  replays the whole buffer first (or starts after its `Last-Event-ID`/`?since=` resume point) and checks the
   buffer every 250 ms, so there are no per-connection queues or subscriptions; the buffer
-  only has to cover a reconnect gap. See [03-api-reference.md](03-api-reference.md).
+  only has to cover a reconnect gap. `ServerSentEvents` only sends the response headers with
+  the first event, so the stream opens with a named `ready` event (otherwise the client sits
+  in "connecting" until something is logged) and sends a `heartbeat` event after 15 s without
+  entries so proxies don't drop an idle connection. Both carry `data: null` and no id, so they
+  don't move the resume point. See [03-api-reference.md](03-api-reference.md).
 
 **Limitation:** this is a single-instance, in-memory log tailer. Each API instance has
 its own buffer — it does not aggregate logs across multiple instances

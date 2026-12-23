@@ -74,7 +74,12 @@ flowchart TD
 `SessionStore` (root-provided) holds the conversation list, so renaming or deleting in the
 sidebar shows up on every page. After a reply finishes, a conversation still titled
 `New Conversation…` gets a generated title (`POST /sessions/{id}/title`) and the list
-refreshes. Deleting the open conversation navigates to `/`.
+refreshes. Deleting the open conversation navigates to `/`. The "Document Rag" title at the
+top of the sidebar is a link to `/` (the new-chat home page).
+
+Scroll containers (`.thread` on the chat page, `.page` elsewhere) are `position: relative`, so
+absolutely positioned `.sr-only` text inside them stays inside the scroller; otherwise it is
+placed against the page and stretches it, making the outer frame scroll into blank space.
 
 Below 52rem the sidebar becomes a drawer: hidden with `visibility: hidden` when closed (so
 Tab and screen readers skip it), focus moves into it when it opens and back to the menu
@@ -150,8 +155,16 @@ whose document was deleted shows the name struck through with "deleted". Total t
 
 ## Logs (`logs/log-stream.ts`, `logs/logs-page.*`, `logs/log-row.*`)
 
-- Shows what the server logs **from the moment the page opens**, **newest first**. Earlier
-  entries are in the console and the log files.
+- Shows the server's in-memory log (the newest 1000 entries, replayed when the page opens)
+  and then new entries live, **newest first**.
+- **Application | System | All** preset (default **Application**) splits entries by their
+  server-assigned `group`: System is health checks, `/documents/stats`, the log stream, the
+  Documents page's background poll (sent with `X-Poll: true`) and framework logs. Level
+  counts, the filter picker and the footer count follow the selected group; the other filters
+  apply on top.
+- The source column shows the short class name, or for request lines the endpoint route
+  (`GET /documents/{id:long}`), which is their category; clicking it filters to that source. Older entries, and anything from before an API
+  restart, are in the console and the log files.
 - **Parsed lines.** Each row shows time, a three-letter level, the source (short class name)
   and the message built from the entry's `segments`: property values are tinted and
   clickable. Expanding a row lists the time, level, source and every property, each with
@@ -172,7 +185,8 @@ whose document was deleted shows the name struck through with "deleted". Total t
 - `EventSource` reconnects by itself after a network drop and sends `Last-Event-ID`; the
   server resumes exactly after it. When the browser gives up for good (an error response,
   such as the dev proxy's 502 while the API restarts), the page reconnects itself with
-  backoff (1 s doubling to 15 s) and passes `?since=<last sequence>`.
+  backoff (1 s doubling to 15 s) and passes `?since=<last sequence>`. The server's named
+  `ready`/`heartbeat` events open the connection and keep it alive; `onmessage` never sees them.
 - Status: Live / Connecting / "Server unreachable, retrying…" / Paused (with a count of
   entries that arrived while paused). Pause/resume, clear, and download what's shown as a
   `.log` file (oldest first). At most 3000 entries are kept (and held while paused).

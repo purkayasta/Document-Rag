@@ -29,6 +29,18 @@
   </div>
 
   <div class="toolbar">
+    <div class="groups" role="group" aria-label="Log group">
+      @for (view of groupViews; track view) {
+        <button
+          type="button"
+          [attr.aria-pressed]="groupView() === view"
+          (click)="groupView.set(view)"
+        >
+          {{ view }}
+        </button>
+      }
+    </div>
+
     <label class="search">
       <app-icon name="search" [size]="15" />
       <span class="sr-only">Filter by text</span>
@@ -167,10 +179,9 @@
     } @empty {
       <div class="empty">
         @if (stream.entries().length === 0) {
-          <p>
-            Waiting for new entries. This shows what the server logs from the moment the page
-            opened; earlier entries are in the console and the log files.
-          </p>
+          <p>No log entries yet. New ones appear here as the server logs them.</p>
+        } @else if (groupEntries().length === 0) {
+          <p>No {{ groupView() }} entries yet.</p>
         } @else {
           <p>No entries match these filters.</p>
           <button type="button" class="btn small" (click)="clearFilters()">Clear filters</button>
@@ -187,7 +198,8 @@
 </div>
 
 <footer class="foot">
-  Showing {{ visibleEntries().length | number }} of {{ stream.entries().length | number }} entries
+  Showing {{ visibleEntries().length | number }} of {{ groupEntries().length | number }}
+  {{ groupView() === 'All' ? '' : groupView() }} entries
   @if (isFiltered()) {
     <button type="button" class="linkish" (click)="clearFilters()">Clear filters</button>
   }

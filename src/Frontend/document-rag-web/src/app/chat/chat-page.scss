@@ -12,6 +12,9 @@
 }
 
 .thread {
+  // Contains absolutely positioned descendants (the citations' .sr-only text). Without it they are placed
+  // against the page at their spot deep in the thread, stretching the page so the outer frame scrolls.
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

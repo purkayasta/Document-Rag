@@ -10,7 +10,7 @@ public sealed class LogBufferTests
 
     private static LogEntry Entry(string message, int second = 0) =>
         new(0, DateTimeOffset.UnixEpoch.AddSeconds(second), "Information", "Test", message,
-            [new LogSegment(message)], new Dictionary<string, string>(), null, null, null);
+            [new LogSegment(message)], new Dictionary<string, string>(), null, null, null, "Application");
 
     private static void AppendMessages(LogBuffer buffer, int count)
     {
@@ -26,7 +26,6 @@ public sealed class LogBufferTests
     {
         using var buffer = new LogBuffer();
 
-        Assert.Equal(0, buffer.LatestSequence);
         Assert.Empty(await GetEntriesAfter(buffer, 0));
     }
 
@@ -38,7 +37,6 @@ public sealed class LogBufferTests
 
         var entries = await GetEntriesAfter(buffer, 0);
 
-        Assert.Equal(3, buffer.LatestSequence);
         Assert.Equal([1L, 2L, 3L], entries.Select(e => e.Sequence));
         Assert.Equal(["m1", "m2", "m3"], entries.Select(e => e.Message));
     }

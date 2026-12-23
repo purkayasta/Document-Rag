@@ -1,7 +1,7 @@
-<div class="brand">
+<a class="brand" routerLink="/" title="Home" (click)="navigated.emit()">
   <app-brand-mark />
   <span class="name">Document Rag</span>
-</div>
+</a>
 
 <button type="button" class="new-chat" (click)="startNewChat()">
   <app-icon name="plus" [size]="17" />

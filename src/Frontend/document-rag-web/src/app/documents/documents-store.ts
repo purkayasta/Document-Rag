@@ -115,7 +115,10 @@ export class DocumentsStore {
     }
   }
 
-  /** Re-fetches every page loaded so far, so a refresh keeps what the reader has scrolled through. */
+  /**
+   * Re-fetches every page loaded so far, so a refresh keeps what the reader has scrolled through.
+   * `quiet` is a background poll: skipped while a reload runs, and logged by the server as System.
+   */
   private async reloadDocuments(quiet = false): Promise<void> {
     // A poll tick while a reload is still running would only supersede it; skip it instead.
     if (quiet && this.reloadsInFlight > 0) return;
@@ -127,7 +130,7 @@ export class DocumentsStore {
       let page = 1;
       let totalPages = 1;
       for (let p = 1; p <= upTo; p++) {
-        const result = await this.api.getDocumentsPage(p);
+        const result = await this.api.getDocumentsPage(p, { isBackgroundPoll: quiet });
         items = items.concat(result.items);
         page = result.page;
         totalPages = result.totalPages;

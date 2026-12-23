@@ -14,29 +14,42 @@ using Serilog.Core;
 public sealed class LogBufferSink(LogBuffer buffer) : ILogEventSink
 {
     private const string CategoryProperty = "SourceContext";
+    private const string ApplicationNamespacePrefix = "Document_Rag.";
 
     public void Emit(LogEvent logEvent)
     {
         var properties = logEvent.Properties
-            .Where(p => p.Key != CategoryProperty)
+            .Where(p => p.Key is not (CategoryProperty or LogGroups.PropertyName))
             .ToDictionary(p => p.Key, p => FormatValue(p.Value));
 
         var sessionId = properties.TryGetValue("SessionId", out var sid) && long.TryParse(sid, out var parsedSessionId)
             ? parsedSessionId
             : (long?)null;
 
+        var category = logEvent.Properties.TryGetValue(CategoryProperty, out var source) ? FormatValue(source) : string.Empty;
+
         buffer.Append(new LogEntry(
             Sequence: 0,
             logEvent.Timestamp,
             logEvent.Level.ToString(),
-            logEvent.Properties.TryGetValue(CategoryProperty, out var source) ? FormatValue(source) : string.Empty,
+            category,
             logEvent.RenderMessage(CultureInfo.InvariantCulture),
             GetSegments(logEvent),
             properties,
             logEvent.Exception?.ToString(),
             sessionId,
-            properties.GetValueOrDefault("SessionName")));
+            properties.GetValueOrDefault("SessionName"),
+            GetGroup(logEvent, category)));
     }
+
+    /// <summary>
+    /// An explicit LogGroup property wins (request lines set it); otherwise the app's own code is Application and
+    /// framework/library logs (ASP.NET Core, EF Core, Npgsql…) are System.
+    /// </summary>
+    private static string GetGroup(LogEvent logEvent, string category) =>
+        logEvent.Properties.TryGetValue(LogGroups.PropertyName, out var group) && FormatValue(group) is LogGroups.System or LogGroups.Application
+            ? FormatValue(group)
+            : category.StartsWith(ApplicationNamespacePrefix, StringComparison.Ordinal) ? LogGroups.Application : LogGroups.System;
 
     /// <summary>The message template's tokens, each rendered the way it appears in the message.</summary>
     private static List<LogSegment> GetSegments(LogEvent logEvent)

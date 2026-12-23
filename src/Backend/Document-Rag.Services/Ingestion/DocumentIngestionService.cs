@@ -24,6 +24,9 @@ public sealed class DocumentIngestionService(
 {
     private const int EmbeddingBatchSize = 5;
 
+    private const string NoTextError =
+        "No text could be extracted. If this is a scanned PDF, its pages are images, and OCR isn't supported yet.";
+
     // The worker processes one document at a time with no user to cancel it, so a hung embedding call must not block the queue.
     // Generous enough for the first call, which may wait for the model to load.
     private static readonly TimeSpan EmbeddingBatchTimeout = TimeSpan.FromMinutes(2);
@@ -107,6 +110,16 @@ public sealed class DocumentIngestionService(
             logger.LogInformation("Converted {FileName} to {CharCount} chars of markdown in {ChunkCount} chunks",
                 document.FileName, markdown.Length, chunks.Count);
 
+            // Nothing to search: fail it visibly instead of a Completed document no question can ever find,
+            // and skip the enrichment and embedding calls. An older version with text stays in place.
+            if (chunks.Count == 0)
+            {
+                logger.LogWarning("No text extracted from document {DocumentId} ({FileName}); marking it failed",
+                    documentId, document.FileName);
+                await MarkDocumentFailedAsync(documentId, NoTextError);
+                return false;
+            }
+
             var enrichment = await enricher.EnrichAsync(document.FileName, markdown, cancellationToken);
             document.Summary = enrichment.Summary;
             document.Facts = enrichment.Facts.Count > 0 ? string.Join('\n', enrichment.Facts) : null;
@@ -129,9 +142,7 @@ public sealed class DocumentIngestionService(
                 }
             }
 
-            // A version with no searchable text must not take the place of one that has some.
-            if (allChunks.Count > 0)
-                superseded = await GetOlderVersionsAsync(document, cancellationToken);
+            superseded = await GetOlderVersionsAsync(document, cancellationToken);
 
             // One save, so the old versions disappear exactly when the new chunks appear.
             db.Documents.RemoveRange(superseded);

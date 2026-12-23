@@ -184,6 +184,8 @@ a {
 }
 
 .page {
+  // Keeps absolutely positioned descendants (.sr-only text) inside this scroller, not stretching the page.
+  position: relative;
   height: 100%;
   overflow-y: auto;
 }

@@ -61,6 +61,10 @@ duplicate chunks. Then:
 
   Conversion failures are wrapped in `DocumentConversionException` and recorded on the
   document (`Status = Failed`, `Error` set) rather than crashing the worker.
+- **No text → Failed** — when chunking yields no chunks (a scanned, image-only PDF; an empty
+  file), the document is marked `Failed` with "No text could be extracted…" and a Warning is
+  logged. Enrichment and embedding are skipped, and an older version of the same file stays
+  searchable. It counts as a failure in `IngestionMetrics`.
 - **Chunk** — by the document's own structure (see below). Pure string processing, zero
   model calls.
 - **Enrich** (best-effort) — one pass that describes the whole document: a 2–3 sentence
@@ -77,7 +81,7 @@ duplicate chunks. Then:
   threw. The failure is written with a direct `UPDATE`, so a save that failed is not repeated
   and cannot leave the document in `Processing`. Each stage is logged (markdown length, chunk
   count, total elapsed ms).
-- **Replace older versions** — when the finished document has at least one chunk, older
+- **Replace older versions** — when the document finishes (it always has at least one chunk), older
   documents with the same file name are deleted in the same save that stores its chunks, then
   their files are removed. Until then, including when processing fails, the old version stays
   searchable.
@@ -144,6 +148,6 @@ re-index endpoint: to rebuild a document under new settings, delete it and uploa
 - Every step in `AcceptAsync`/`ProcessAsync` takes a `CancellationToken`, propagated from
   the originating HTTP request (accept) or the worker's own stopping token (processing).
 
-**Limits:** scanned PDFs and images are unsupported (no OCR); PDF layout detection is
+**Limits:** scanned PDFs and images are unsupported (no OCR) — they end up `Failed` with a "No text could be extracted" error; PDF layout detection is
 heuristic (one gutter, no complex tables); the enrichment model must return valid JSON to
 contribute anything.

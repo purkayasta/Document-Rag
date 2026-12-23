@@ -8,10 +8,15 @@ import type { DocumentSummary, Paged, UploadedDocument } from './models';
 export class DocumentApi {
   private readonly http = inject(HttpClient);
 
-  getDocumentsPage(page: number, pageSize = 20): Promise<Paged<DocumentSummary>> {
+  /** `isBackgroundPoll` marks the request so the server logs it as System rather than Application. */
+  getDocumentsPage(
+    page: number,
+    { pageSize = 20, isBackgroundPoll = false }: { pageSize?: number; isBackgroundPoll?: boolean } = {},
+  ): Promise<Paged<DocumentSummary>> {
     return firstValueFrom(
       this.http.get<Paged<DocumentSummary>>(`${API_BASE}/documents`, {
         params: { page, pageSize },
+        headers: isBackgroundPoll ? { 'X-Poll': 'true' } : {},
       }),
     );
   }
